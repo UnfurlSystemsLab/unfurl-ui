@@ -451,3 +451,5 @@ Results are pinned to that deployed contract and workload, separate from health 
 concurrency testing are not implied. Platform operators first bind allowed service routes and test-principal
 references on the execution worker; older deployments need a fresh observed apply.
 See [functional-testing setup](../unfurl-deployment/docs/LLD-deployment-lifecycle.md#d-ft-operator-setup-and-user-sequence).
+
+In Manage environments, enter the runtime input option (for example `foundryDeploymentRootPath`), then select **Runtime configuration folder**. Studio automatically packages the folder contents and uploads them through Fabric; save the environment to retain the returned input reference. Select only non-secret configuration. Existing ZIP upload remains available.

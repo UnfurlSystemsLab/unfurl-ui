@@ -1,13 +1,18 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { resolve, join, dirname, basename } from "node:path";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { unzipSync } from "fflate";
 import { pathToFileURL } from "node:url";
 
 const base = "http://127.0.0.1:5187";
 const server = spawn(process.execPath, [resolve("node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", "5187", "--strictPort"],
   { cwd: resolve("apps/host-shell"), windowsHide: true, stdio: "ignore" });
 let browser;
+let folderFixtures;
 try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -369,9 +374,17 @@ try {
   let secretStatus = { revision: "", configuredNames: [] };
   let secretWriteValidated = false;
   let deploymentOperation;
+  const runtimeUploads = [];
   await secretPage.route("**/studio/**", async route => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith("/deployment-runtime-inputs") && request.method() === "POST") {
+      assert.equal(request.headers()["x-unfurl-tenant"], secretSession.tenantId);
+      const archive = Buffer.from(JSON.parse(request.postData() ?? "{}").archiveBase64, "base64");
+      const reference = "sha256:" + createHash("sha256").update(archive).digest("hex");
+      runtimeUploads.push({ archive, reference });
+      return route.fulfill({ json: { reference } });
+    }
     if (pathname.endsWith("/functional-test-capabilities")) return route.fulfill({ json: {
       available: false, message: "No functional test bindings in this browser fixture", version: "http-functional/1", services: []
     } });
@@ -417,8 +430,50 @@ try {
   assert.ok(deploymentOperation);
   await secretPage.getByRole("button", { name: "Remove value", exact: true }).click();
   await secretPage.getByText("Not configured", { exact: true }).waitFor();
+  // A real browser directory selection must produce the expected ZIP, including the browser Worker compression path.
+  folderFixtures = await mkdtemp(join(tmpdir(), "unfurl-folder-picker-"));
+  const folder = join(folderFixtures, "deployment");
+  await mkdir(join(folder, "profiles"), { recursive: true });
+  await mkdir(join(folder, "agents"));
+  await mkdir(join(folder, "empty")); // Browsers do not include empty directories in FileList.
+  const profile = Buffer.from("profile: folder-browser-proof\n".repeat(20000)); // >320 KiB forces asynchronous browser compression.
+  await writeFile(join(folder, "profiles", "runtime.yaml"), profile);
+  for (const name of ["Z.json", "_order.json", "a.json"]) await writeFile(join(folder, "agents", name), JSON.stringify({ name }));
+  const browserWorkers = [];
+  secretPage.on("worker", worker => browserWorkers.push(worker.url()));
+  await secretPage.getByRole("button", { name: "Manage environments", exact: true }).click();
+  await secretPage.getByRole("button", { name: "Edit", exact: true }).click();
+  await secretPage.getByLabel("Input option", { exact: true }).fill("foundryDeploymentRootPath");
+  await secretPage.getByLabel("Runtime configuration folder", { exact: true }).setInputFiles(folder);
+  await secretPage.waitForFunction(() => document.querySelector('input[value^="sha256:"]') !== null);
+  assert.equal(runtimeUploads.length, 1);
+  assert.ok(browserWorkers.length > 0, "Folder packaging must exercise an actual browser worker");
+  const entries = unzipSync(runtimeUploads[0].archive);
+  assert.deepEqual(Object.keys(entries), ["agents/Z.json", "agents/_order.json", "agents/a.json", "profiles/runtime.yaml"]);
+  assert.deepEqual(Buffer.from(entries["profiles/runtime.yaml"]), profile);
+  for (const name of ["Z.json", "_order.json", "a.json"]) assert.equal(Buffer.from(entries["agents/" + name]).toString(), JSON.stringify({ name }));
+  assert.equal(await secretPage.locator(`input[value="${runtimeUploads[0].reference}"]`).count(), 1);
+  // A successful existing-ZIP upload also retires a previous folder-packaging error.
+  const badFolder = join(folderFixtures, "invalid"); await mkdir(badFolder);
+  await writeFile(join(badFolder, "invalid name.yaml"), "invalid path");
+  await secretPage.getByLabel("Runtime configuration folder", { exact: true }).setInputFiles(badFolder);
+  await secretPage.getByRole("alert").filter({ hasText: "Configuration paths must be unique" }).waitFor();
+  assert.equal(runtimeUploads.length, 1, "Invalid folder must never upload");
+  const zipUploadResponse = secretPage.waitForResponse(response => response.url().endsWith("/deployment-runtime-inputs") && response.request().method() === "POST");
+  await secretPage.getByLabel("Runtime configuration ZIP", { exact: true }).setInputFiles({ name: "configuration.zip", mimeType: "application/zip", buffer: runtimeUploads[0].archive });
+  await zipUploadResponse;
+  await secretPage.getByText("Uploading runtime configuration", { exact: false }).waitFor({ state: "hidden" });
+  assert.equal(runtimeUploads.length, 2);
+  assert.equal(runtimeUploads[1].reference, runtimeUploads[0].reference);
+  assert.equal(await secretPage.getByRole("alert").filter({ hasText: "Configuration paths must be unique" }).count(), 0);
   assert.deepEqual(secretPageErrors, []);
-  console.log("Browser gate passed: scoped inventory, views and compile freshness, snapshots, draft reopening, palette actions, layout, host authentication, write-only secrets, and revision-pinned UI deployment submission/status.");
+  console.log("Browser gate passed: scoped inventory, views and compile freshness, snapshots, draft reopening, palette actions, layout, host authentication, write-only secrets, revision-pinned UI deployment submission/status, and browser-worker folder packaging/upload with ZIP contents and error recovery.");
 } finally {
   await browser?.close(); server.kill();
+  if (folderFixtures) {
+    // Delete only this harness's verified temporary fixture directory, never a caller-supplied folder.
+    assert.equal(dirname(folderFixtures), resolve(tmpdir()));
+    assert.ok(basename(folderFixtures).startsWith("unfurl-folder-picker-"));
+    await rm(folderFixtures, { recursive: true, force: true });
+  }
 }
