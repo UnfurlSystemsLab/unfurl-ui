@@ -1,3 +1,8 @@
+import { PublishedAssemblyPicker } from "./PublishedAssemblyPicker.js";
+import { SigningKeyCard } from "./SigningKeyCard.js";
+import { DeploymentSecretCard } from "./DeploymentSecretCard.js";
+import { FunctionalTestCard } from "./FunctionalTestCard.js";
+import { DeploymentExecutionCard } from "./DeploymentExecutionCard.js";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
   DEFAULT_STUDIO_ASSEMBLY_ID,
@@ -26,6 +31,7 @@ import { signingHandoffFromCompile } from "../signingHandoff.js";
 import type { ThreeAssemblySelection } from "../ThreeAssemblyScene.js";
 import {
   catalogFileOptionLabel,
+  componentsToAdd,
   draftDisplayName,
   entryCapabilities,
   friendlyStudioError,
@@ -57,10 +63,10 @@ import {
   type StudioViewState,
   type WorkbenchPanel
 } from "./viewState.js";
-import { PROJECTION_UNAVAILABLE, viewDefinition, viewMenu } from "./views.js";
+import { DRAFT_REOPEN_FAILED, PROJECTION_UNAVAILABLE, viewDefinition, viewMenu } from "./views.js";
 import { CompileRecordsSection } from "./compileRecords.js";
 import { EmitPlanSection, EnvironmentSection } from "./environmentEditor.js";
-import { currentResponse, currentView, isCurrent, staleMessage, type WorkbenchData } from "./workbenchData.js";
+import { currentResponse, currentView, currentEmitPlan, isCurrent, staleMessage, type WorkbenchData } from "./workbenchData.js";
 
 export type WorkbenchProps = {
   readonly client: WorkbenchClient;
@@ -209,16 +215,18 @@ function ScopedWorkbench({ client, tenantId, assemblyId, initialBaseCatalogHash,
         </section>
       )}
       <div className="workbench-grid">
-        <Palette composition={composition} tenantId={tenantId} assemblyId={assemblyId} onScopeChange={onScopeChange}
+        <Palette client={client} composition={composition} tenantId={tenantId} assemblyId={assemblyId} onScopeChange={onScopeChange}
           active={viewState.view === "FLOW"} />
         <main className="workbench-stage" aria-label="Composition workbench">
           {composition.syncError && <p role="status">{composition.syncError}</p>}
-          <SemanticZoomNavigator projection={data.projection} path={focus} onPathChange={setFocusPath}
-            onSelectNode={nodeId => select({ id: `component:${nodeId}`, kind: "component", surface: nodeId, label: nodeLabel(data.projection, nodeId) })} />
+          {/* The navigator walks what the stage draws; an unavailable view (an empty draft among them) has nothing. */}
+          {availability.available && <SemanticZoomNavigator projection={data.projection} path={focus} onPathChange={setFocusPath}
+            onSelectNode={nodeId => select({ id: `component:${nodeId}`, kind: "component", surface: nodeId, label: nodeLabel(data.projection, nodeId) })} />}
           <Stage viewState={viewState} dispatch={dispatch} model={model} scoped={scoped?.model} badges={scopedBadges} composition={composition}
             selection={selection} onSelect={select} extractedPartId={extractedPartId}
             unavailable={availability.available ? undefined : availability.message}
-            {...(!availability.available && availability.reasonCode === PROJECTION_UNAVAILABLE ? { onRetry: composition.commands.reloadProjection } : {})} />
+            {...(!availability.available && availability.reasonCode === PROJECTION_UNAVAILABLE ? { onRetry: composition.commands.reloadProjection }
+              : !availability.available && availability.reasonCode === DRAFT_REOPEN_FAILED ? { onRetry: composition.commands.reopenDraft } : {})} />
           <section className="workbench-assistant" aria-label="Authoring assistant">
             <AuthoringConversationPanel
               key={JSON.stringify([tenantId, assemblyId, composition.readySession?.sessionId, composition.catalog.selectedFileId])}
@@ -239,7 +247,7 @@ function ScopedWorkbench({ client, tenantId, assemblyId, initialBaseCatalogHash,
           selection={selection} onSelect={select} extractedPartId={extractedPartId}
           onTakeOut={() => setExtractedPartId(current => current === selection.id ? undefined : selection.id)} />
       </div>
-      {panel === "compile" && <CompilePanel composition={composition} onClose={() => setPanel(undefined)}
+      {panel === "compile" && <CompilePanel composition={composition} client={client} tenantId={tenantId} onClose={() => setPanel(undefined)}
         onSnapshotLayout={layout => restore(viewStateFromLayout(layout))} />}
       {panel === "history" && (
         <section className="workbench-panel" aria-label="History panel">
@@ -352,11 +360,13 @@ function Subbar({ viewState, dispatch, menu, model, data }: {
 }
 
 /** Palette (LLD §5.1): live catalog browsing, search wired to it, the catalog version and the workspace scope. */
-function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
-  readonly composition: WorkbenchComposition; readonly tenantId: string; readonly assemblyId: string;
+function Palette({ client, composition, tenantId, assemblyId, onScopeChange, active }: {
+  readonly client: WorkbenchClient; readonly composition: WorkbenchComposition; readonly tenantId: string; readonly assemblyId: string;
   readonly onScopeChange: (tenant: string, assembly: string) => void; readonly active: boolean;
 }) {
   const [query, setQuery] = useState("");
+  // The entries checked for "Add selected" (§5.8); cleared after every multi-add.
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [tenantDraft, setTenantDraft] = useState(tenantId);
   const [assemblyDraft, setAssemblyDraft] = useState(assemblyId);
   const { catalog } = composition;
@@ -365,8 +375,21 @@ function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
     const needle = query.trim().toLowerCase();
     return needle === "" || entry.catalogEntryId.toLowerCase().includes(needle) || paletteLabel(entry).toLowerCase().includes(needle);
   });
+  // What each multi-add would add: the listed (or listed and checked) entries not yet in the draft (§5.8).
+  const inventory = composition.draftComponents ?? [];
+  const listedIds = entries.map(entry => entry.catalogEntryId);
+  const toAddAll = componentsToAdd(listedIds, inventory);
+  const toAddSelected = componentsToAdd(listedIds.filter(entryId => checked.has(entryId)), inventory);
+  const toRemoveSelected = listedIds.filter(entryId => checked.has(entryId)
+    && inventory.some(component => component.catalogEntryId === entryId));
+  const addDisabled = !active || !ready || composition.busy;
+  const addMany = (entryIds: readonly string[]) => {
+    setChecked(new Set());
+    void composition.commands.addMany(entryIds);
+  };
   return (
     <aside className="workbench-palette" aria-label="Catalog palette">
+      <PublishedAssemblyPicker client={client} tenantId={tenantId} assemblyId={assemblyId} onOpen={onScopeChange} />
       <div className="panel-title"><span>Catalog</span><small>{catalog.entries.length} entries</small></div>
       <label>Search<input aria-label="Search catalog" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or catalog id" /></label>
       <label>Tenant<input value={tenantDraft} onChange={event => setTenantDraft(event.target.value)} /></label>
@@ -384,9 +407,32 @@ function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
       {catalog.error && <p className="live-data-notice">Live catalog unavailable: {friendlyStudioError(catalog.error)}</p>}
       {!catalog.error && catalog.entries.length === 0 && <p className="live-data-notice">No catalog entries are admitted for this tenant.</p>}
       {!active && <p className="live-data-notice">Components are added in Flow & Composition.</p>}
+      {entries.length > 0 && (
+        <div className="catalog-multi-add" role="group" aria-label="Add several components">
+          <button type="button" disabled={addDisabled || toAddSelected.length === 0} onClick={() => addMany(toAddSelected)}>
+            Add selected ({toAddSelected.length})
+          </button>
+          <button type="button" className="secondary" disabled={addDisabled || toAddAll.length === 0} onClick={() => addMany(toAddAll)}>
+            Add all ({toAddAll.length})
+          </button>
+          <button type="button" className="secondary" disabled={addDisabled || toRemoveSelected.length === 0} onClick={() => {
+            setChecked(new Set());
+            void composition.commands.removeMany(toRemoveSelected);
+          }}>
+            Remove selected ({toRemoveSelected.length})
+          </button>
+        </div>
+      )}
+      {composition.multiAddOutcome && <p className="live-data-notice" role="status">{composition.multiAddOutcome}</p>}
       <section className="catalog-group" aria-label="Catalog entries">
         {entries.map(entry => (
-          <CatalogRow key={entry.catalogEntryId} entry={entry} disabled={!active || !ready || composition.busy}
+          <CatalogRow key={entry.catalogEntryId} entry={entry} disabled={addDisabled}
+            checked={checked.has(entry.catalogEntryId)}
+            onCheck={value => setChecked(current => {
+              const next = new Set(current);
+              if (value) next.add(entry.catalogEntryId); else next.delete(entry.catalogEntryId);
+              return next;
+            })}
             canAssist={Boolean(composition.commands && ready)} hovered={composition.preview?.catalogEntryId === entry.catalogEntryId}
             onAdd={() => void composition.commands.add(entry.catalogEntryId)}
             onAsk={() => composition.commands.ask({
@@ -406,9 +452,13 @@ function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
   );
 }
 
-/** One live catalog entry: draggable into the 3D scene, addable, and askable; hover asks Fabric what it fits. */
-function CatalogRow({ entry, disabled, canAssist, hovered, onAdd, onAsk, onHover, onHoverEnd }: {
-  readonly entry: VisualCatalogEntry; readonly disabled: boolean; readonly canAssist: boolean; readonly hovered: boolean;
+/**
+ * One live catalog entry: draggable into the 3D scene, addable, askable, and checkable for "Add selected" (§5.8); hover
+ * asks Fabric what it fits.
+ */
+function CatalogRow({ entry, disabled, checked, onCheck, canAssist, hovered, onAdd, onAsk, onHover, onHoverEnd }: {
+  readonly entry: VisualCatalogEntry; readonly disabled: boolean; readonly checked: boolean;
+  readonly onCheck: (checked: boolean) => void; readonly canAssist: boolean; readonly hovered: boolean;
   readonly onAdd: () => void; readonly onAsk: () => void; readonly onHover: () => void; readonly onHoverEnd: () => void;
 }) {
   return (
@@ -419,6 +469,8 @@ function CatalogRow({ entry, disabled, canAssist, hovered, onAdd, onAsk, onHover
         event.dataTransfer.effectAllowed = "copy";
       }}
       onMouseEnter={onHover} onMouseLeave={onHoverEnd} onFocus={onHover} onBlur={onHoverEnd} aria-disabled={disabled}>
+      <input type="checkbox" className="catalog-row-check" aria-label={`Select ${paletteLabel(entry)}`} checked={checked}
+        disabled={disabled} onChange={event => onCheck(event.target.checked)} />
       <button type="button" className="catalog-row-main" aria-label={`Add ${paletteLabel(entry)}`} disabled={disabled} onClick={onAdd}>
         <span>{paletteLabel(entry)}</span>
       </button>
@@ -662,6 +714,17 @@ function TopologySections({ composition, ready }: { readonly composition: Workbe
     <>
       <EnvironmentSection composition={composition} />
       <EmitPlanSection data={data} />
+      {data.environment && <DeploymentExecutionCard
+        key={`${composition.tenantId}/${composition.assemblyId}/${data.environment}/${currentEmitPlan(data)?.provenance?.contractHash}/${currentEmitPlan(data)?.environmentSha256}`}
+        client={composition.secretClient} tenantId={composition.tenantId} assemblyId={composition.assemblyId}
+        environment={data.environment} environmentHash={data.environments?.find(item => item.name === data.environment)?.contentSha256}
+        plan={currentEmitPlan(data)} policy={data.deploymentPolicy} />}
+      {data.environment && <FunctionalTestCard key={`tests/${composition.tenantId}/${data.environment}`}
+        client={composition.secretClient} tenantId={composition.tenantId} environment={data.environment}
+        environmentHash={data.environments?.find(item => item.name === data.environment)?.contentSha256} />}
+      {data.environment && currentEmitPlan(data)?.available && <DeploymentSecretCard client={composition.secretClient}
+        tenantId={composition.tenantId} environment={data.environment} requests={currentEmitPlan(data)!.requiredSecrets}
+        targetKind={currentEmitPlan(data)!.targetKind ?? ""} />}
       <section className="inspector-card" aria-label="Deployment target">
         <h2>Deployment Target</h2>
         <dl>
@@ -717,8 +780,10 @@ function TopologySections({ composition, ready }: { readonly composition: Workbe
  * Compile panel (LLD §5.3): signing request, compile, and the result while it is current. Signing, the decision audit and
  * the contract artifacts live here; an out-of-date compile says so and shows no stale values (§4.3 rule 6).
  */
-function CompilePanel({ composition, onClose, onSnapshotLayout }: {
+function CompilePanel({ composition, client, tenantId, onClose, onSnapshotLayout }: {
   readonly composition: WorkbenchComposition;
+  readonly client: Pick<StudioFabricClient, "getSigningKey" | "generateSigningKey" | "trustSigningKey">;
+  readonly tenantId: string;
   readonly onClose: () => void;
   /** Restores the layout a loaded snapshot carries (§6), so its view state is shown and then saved. */
   readonly onSnapshotLayout: (layout: StudioLayoutState) => void;
@@ -735,10 +800,12 @@ function CompilePanel({ composition, onClose, onSnapshotLayout }: {
   return (
     <section className="workbench-panel" aria-label="Compile panel">
       <div className="panel-title"><strong>Compile & Sign</strong><button type="button" className="secondary" onClick={onClose}>Close</button></div>
+      <SigningKeyCard client={client} tenantId={tenantId} />
       <label className="studio-checkbox">
         <input type="checkbox" checked={composition.sign} onChange={event => composition.setSign(event.target.checked)} />Request signed compile
       </label>
       <button type="button" className="primary-cta" disabled={!ready || composition.busy} onClick={() => void composition.commands.compile()}>Compile & Validate</button>
+      {composition.state?.status === "READY" && composition.state.lastError && <p role="alert" className="studio-error">Compile failed: {friendlyStudioError(composition.state.lastError)}</p>}
       {!ready && <p className="live-data-notice">Start a draft to compile.</p>}
       {compile && !current && <p className="absent-reason">{staleMessage("the compiled contract", compile, data, "Compile again.")}</p>}
       {current?.status === "INVALID" && <p className="studio-error">{current.reason}: {current.details}</p>}

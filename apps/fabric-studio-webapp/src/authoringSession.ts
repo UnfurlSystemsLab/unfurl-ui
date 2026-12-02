@@ -124,6 +124,7 @@ export async function applyAuthoringProposal(
   return { state: next, deploymentPolicy: proposal.deploymentPolicy, appliedIntentCount };
 }
 
+/** Facade: resolves the scoped session inventory, then compiles and exports the accepted authoring proposal. */
 export async function finalizeAuthoringProposal(
   client: Pick<StudioFabricClient, "compileCandidate" | "getDraftSession" | "resolveDeployment">,
   state: DraftWorkspaceState,
@@ -135,7 +136,7 @@ export async function finalizeAuthoringProposal(
       tenantId: state.session.tenantId,
       assemblyId: state.session.assemblyId,
       sessionId: state.session.sessionId,
-      ...(state.session.currentCandidateId === undefined ? {} : { candidateId: state.session.currentCandidateId }),
+      // Resolve the complete session inventory, not the current edited catalog entry as a matcher candidate.
       ...(deploymentPolicy === undefined ? {} : { deploymentPolicy })
     });
   }

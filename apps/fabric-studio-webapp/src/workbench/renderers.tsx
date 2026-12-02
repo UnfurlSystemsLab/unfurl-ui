@@ -48,7 +48,12 @@ export const NODE_BOX_WIDTH = 160;
 export const NODE_BOX_HEIGHT = 150;
 
 /** Where the 2D renderer puts each node box and edge, all in one pixel coordinate system (§5.7 rule 1). */
+/** A decorative assembly boundary; it is never another model node or selection target. */
+export type AssemblyGroupBox = { readonly parentId: string; readonly label: string; readonly left: number;
+  readonly top: number; readonly width: number; readonly height: number };
+
 export type TwoDLayout = {
+  readonly groups: readonly AssemblyGroupBox[];
   readonly width: number;
   readonly height: number;
   readonly boxes: ReadonlyMap<string, { readonly left: number; readonly top: number }>;
@@ -56,11 +61,13 @@ export type TwoDLayout = {
 };
 
 /**
- * Layout (pure) for the 2D renderer: nodes on a grid, each edge from the middle of one box to the middle of the other,
- * and the canvas size that holds them. Boxes and edges share one pixel space and the canvas is drawn at that size, never
+ * Layout Strategy (pure): explicit assembly subtrees use nested group boxes; unrelated nodes retain a flat grid.
+ * Each edge joins the middle of its endpoint cards, and the canvas encloses every card and group. Boxes and edges share one pixel space and the canvas is drawn at that size, never
  * scaled, so an edge always ends on its nodes' boxes (§5.7 rule 1).
  */
 export function twoDLayout(model: ViewModel): TwoDLayout {
+  const parents = assemblyParents(model);
+  if (parents.size > 0) return groupedTwoDLayout(model, parents);
   const grid = gridLayout({
     nodes: model.nodes.map(node => ({ id: node.id, label: node.label, kind: node.kind === "SUBSTRATE_PORT" ? "SUBSTRATE" : "COMPONENT" })),
     edges: []
@@ -82,8 +89,85 @@ export function twoDLayout(model: ViewModel): TwoDLayout {
     width: (columns - 1) * GRID_GAP + NODE_BOX_WIDTH + CANVAS_MARGIN * 2,
     height: (rows - 1) * GRID_GAP + NODE_BOX_HEIGHT + CANVAS_MARGIN * 2,
     boxes,
-    edges
+    edges,
+    groups: []
   };
+}
+
+/** Projector: only explicit visible containment by a component establishes an assembly group. */
+function assemblyParents(model: ViewModel): ReadonlyMap<string, string> {
+  const nodes = new Map(model.nodes.map(node => [node.id, node]));
+  const parents = new Map<string, string>();
+  for (const edge of model.edges) {
+    if (edge.kind === "CONTAINS" && nodes.get(edge.from)?.kind === "COMPONENT" && nodes.has(edge.to) && edge.from !== edge.to) {
+      parents.set(edge.to, edge.from);
+    }
+  }
+  for (const node of model.nodes) {
+    if (node.parentId && node.parentId !== node.id && nodes.get(node.parentId)?.kind === "COMPONENT") parents.set(node.id, node.parentId);
+  }
+  return parents;
+}
+
+/** Composite: a laid-out node subtree; children share its coordinate space after translation. */
+type AssemblyBlock = { width: number; height: number; boxes: Map<string, { left: number; top: number }>; groups: AssemblyGroupBox[] };
+
+/** Strategy: pack variable-sized subtrees into non-overlapping rows, retaining model order. */
+function packAssemblyBlocks(blocks: readonly AssemblyBlock[]): AssemblyBlock {
+  const result: AssemblyBlock = { width: 0, height: 0, boxes: new Map(), groups: [] };
+  let top = 0;
+  for (let start = 0; start < blocks.length; start += GRID_COLUMNS) {
+    const row = blocks.slice(start, start + GRID_COLUMNS);
+    let left = 0;
+    for (const block of row) {
+      block.boxes.forEach((box, id) => result.boxes.set(id, { left: box.left + left, top: box.top + top }));
+      result.groups.push(...block.groups.map(group => ({ ...group, left: group.left + left, top: group.top + top })));
+      left += block.width + 30;
+    }
+    result.width = Math.max(result.width, left - 30);
+    top += Math.max(...row.map(block => block.height)) + 30;
+  }
+  result.height = Math.max(0, top - 30);
+  return result;
+}
+
+/** Composite layout: recursively encloses each parent's subtree, reserves header space and keeps edge anchors on cards. */
+function groupedTwoDLayout(model: ViewModel, parents: ReadonlyMap<string, string>): TwoDLayout {
+  const visited = new Set<string>();
+  /** Builder: emits each card once, breaking malformed containment cycles at the already visited node. */
+  function build(node: ModelNode): AssemblyBlock {
+    visited.add(node.id);
+    const children: AssemblyBlock[] = [];
+    for (const child of model.nodes) {
+      if (parents.get(child.id) === node.id && !visited.has(child.id)) children.push(build(child));
+    }
+    if (children.length === 0) return { width: NODE_BOX_WIDTH, height: NODE_BOX_HEIGHT,
+      boxes: new Map([[node.id, { left: 0, top: 0 }]]), groups: [] };
+    const packed = packAssemblyBlocks(children);
+    const inset = 20;
+    const header = 36;
+    const childrenTop = header + inset + NODE_BOX_HEIGHT + 30;
+    const width = Math.max(NODE_BOX_WIDTH, packed.width) + inset * 2;
+    const height = childrenTop + packed.height + inset;
+    const boxes = new Map([[node.id, { left: inset, top: header + inset }]]);
+    packed.boxes.forEach((box, id) => boxes.set(id, { left: box.left + inset, top: box.top + childrenTop }));
+    return { width, height, boxes, groups: [{ parentId: node.id, label: node.label, left: 0, top: 0, width, height },
+      ...packed.groups.map(group => ({ ...group, left: group.left + inset, top: group.top + childrenTop }))] };
+  }
+  const roots: AssemblyBlock[] = [];
+  for (const node of model.nodes) if (!parents.has(node.id) && !visited.has(node.id)) roots.push(build(node));
+  // A cycle has no root; keep all its model elements visible rather than dropping them.
+  for (const node of model.nodes) if (!visited.has(node.id)) roots.push(build(node));
+  const packed = packAssemblyBlocks(roots);
+  const boxes = new Map([...packed.boxes].map(([id, box]) => [id, { left: box.left + CANVAS_MARGIN, top: box.top + CANVAS_MARGIN }]));
+  const edges = new Map<string, { x1: number; y1: number; x2: number; y2: number }>();
+  for (const edge of model.edges) {
+    const from = boxes.get(edge.from); const to = boxes.get(edge.to);
+    if (from && to) edges.set(edge.id, { x1: from.left + NODE_BOX_WIDTH / 2, y1: from.top + NODE_BOX_HEIGHT / 2,
+      x2: to.left + NODE_BOX_WIDTH / 2, y2: to.top + NODE_BOX_HEIGHT / 2 });
+  }
+  return { width: packed.width + CANVAS_MARGIN * 2, height: packed.height + CANVAS_MARGIN * 2, boxes, edges,
+    groups: packed.groups.map(group => ({ ...group, left: group.left + CANVAS_MARGIN, top: group.top + CANVAS_MARGIN })) };
 }
 
 /**
@@ -96,6 +180,10 @@ export function TwoDRenderer({ model, badges, selectedId, onSelect }: RendererPr
   return (
     <div className="workbench-2d" aria-label="2D renderer">
       <div className="workbench-2d-canvas" style={{ width: layout.width, height: layout.height }}>
+        {layout.groups.map(group => <div key={group.parentId} className="workbench-assembly-group" aria-hidden="true"
+          style={{ left: group.left, top: group.top, width: group.width, height: group.height }}>
+          <span title={group.label}>{group.label}</span>
+        </div>)}
         <svg width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`} role="img"
           aria-label={`${model.nodes.length} elements, ${model.edges.length} connections`}>
           {model.edges.map(edge => {

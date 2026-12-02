@@ -1,4 +1,8 @@
 import type {
+  StudioDeploymentOperation,
+  StudioDeploymentTargetDescriptor,
+  PublishedAssembly,
+  ReleaseOrigin,
   CompileDraftCandidateRequest,
   CompileDraftCandidateResponse,
   ContractDiffRequest,
@@ -10,6 +14,8 @@ import type {
   OverlayAnnotationsRequest,
   OverlayAnnotationsResponse,
   StudioDeploymentEnvironment,
+  StudioSigningKeyStatus,
+  StudioDeploymentSecretStatus,
   SaveDeploymentEnvironmentRequest,
   DeleteDeploymentEnvironmentRequest,
   EmitPlanRequest,
@@ -131,6 +137,14 @@ export function createHttpStudioFabricClient(options: HttpStudioFabricClientOpti
   };
 
   return {
+    listPublishedAssemblies: async body => request<readonly PublishedAssembly[]>(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(body.tenantId)}/published-assemblies`, undefined, tenantHeaders(body.tenantId, authContext)),
+    forkPublishedAssembly: async body => request<CreateDraftCompositionResponse>(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(body.tenantId)}/assemblies/${encodeURIComponent(body.assemblyId)}/fork-release`,
+      { releaseId: body.releaseId, displayName: body.displayName }, tenantHeaders(body.tenantId, authContext)),
+    loadReleaseOrigin: async body => request<ReleaseOrigin>(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(body.tenantId)}/assemblies/${encodeURIComponent(body.assemblyId)}/fork-release`,
+      undefined, tenantHeaders(body.tenantId, authContext)),
     listCatalogVisuals: async body => {
       const tenantId = body?.tenantId ?? defaultScope.tenantId;
       const query = body?.catalogFileId ? `?catalogFileId=${encodeURIComponent(body.catalogFileId)}` : "";
@@ -447,6 +461,40 @@ export function createHttpStudioFabricClient(options: HttpStudioFabricClientOpti
         tenantHeaders(scope.tenantId, authContext)
       );
     },
+    uploadDeploymentRuntimeInput: async ({ tenantId, archive }) => request<{ reference: string }>(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-runtime-inputs`, { archiveBase64: await runtimeArchiveBase64(archive) }, tenantHeaders(tenantId, authContext)),
+    reconcileDeployment: async ({ tenantId, environment, operationId, ...body }) => request(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/deployments/${encodeURIComponent(operationId)}/reconcile`, body, tenantHeaders(tenantId, authContext)),
+    deploymentAction: async ({ tenantId, environment, ...body }) => request<StudioDeploymentOperation>(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/deployment-actions`, body, tenantHeaders(tenantId, authContext)),
+    deploymentTargets: async ({ tenantId }) => request<readonly StudioDeploymentTargetDescriptor[]>(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-targets`, undefined, tenantHeaders(tenantId, authContext)),
+    deploymentCapabilities: async ({ tenantId, environment }) => request(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/capabilities`, undefined, tenantHeaders(tenantId, authContext)),
+    functionalTestCapabilities: async ({ tenantId, environment }) => request(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/functional-test-capabilities`, undefined, tenantHeaders(tenantId, authContext)),
+    runFunctionalTests: async ({ tenantId, environment, ...body }) => request(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/functional-tests`, body, tenantHeaders(tenantId, authContext)),
+    cancelFunctionalTests: async ({ tenantId, environment, operationId }) => request(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/functional-tests/${encodeURIComponent(operationId)}/cancel`, {}, tenantHeaders(tenantId, authContext)),
+    deploymentHistory: async ({ tenantId, environment }) => request<readonly StudioDeploymentOperation[]>(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/deployments`, undefined, tenantHeaders(tenantId, authContext)),
+    deploySession: async ({ tenantId, assemblyId, sessionId, ...body }) => request<StudioDeploymentOperation>(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/assemblies/${encodeURIComponent(assemblyId)}/sessions/${encodeURIComponent(sessionId)}/deployments`, body, tenantHeaders(tenantId, authContext)),
+    getDeploymentSecrets: async ({ tenantId, environment }) => request<StudioDeploymentSecretStatus>(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets`, undefined, tenantHeaders(tenantId, authContext)),
+    saveDeploymentSecret: async ({ tenantId, environment, name, expectedRevision, value }) => request<StudioDeploymentSecretStatus>(guardedFetch, baseUrl, "PUT",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets/${encodeURIComponent(name)}`,
+      { expectedRevision, value }, tenantHeaders(tenantId, authContext)),
+    removeDeploymentSecret: async ({ tenantId, environment, name, expectedRevision }) => request<StudioDeploymentSecretStatus>(guardedFetch, baseUrl, "DELETE",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets/${encodeURIComponent(name)}${queryString({ expectedRevision })}`,
+      undefined, tenantHeaders(tenantId, authContext)),
+    getSigningKey: async ({ tenantId }) => request<StudioSigningKeyStatus>(guardedFetch, baseUrl, "GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/signing-key`, undefined, tenantHeaders(tenantId, authContext)),
+    generateSigningKey: async ({ tenantId }) => request<StudioSigningKeyStatus>(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/signing-key`, {}, tenantHeaders(tenantId, authContext)),
+    trustSigningKey: async ({ tenantId, fingerprint }) => request<StudioSigningKeyStatus>(guardedFetch, baseUrl, "POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/signing-key/trust`, { fingerprint }, tenantHeaders(tenantId, authContext)),
     listEnvironments: async (body: { readonly tenantId?: string }) => {
       const tenantId = body.tenantId ?? defaultScope.tenantId;
       return request<readonly StudioDeploymentEnvironment[]>(guardedFetch, baseUrl, "GET",
@@ -766,4 +814,14 @@ function stringFromToolArguments(argumentsBody: Record<string, unknown> | undefi
     }
   }
   return undefined;
+}
+
+/** Binary input adapter: bounds ZIP size and encodes bytes for the existing authenticated JSON transport. */
+async function runtimeArchiveBase64(archive: Blob): Promise<string> {
+  if (archive.size === 0 || archive.size > 16 * 1024 * 1024) throw new Error("Runtime ZIP must be 1..16 MiB");
+  const bytes = new Uint8Array(await archive.arrayBuffer());
+  let value = "";
+  for (let offset = 0; offset < bytes.length; offset += 16384)
+    value += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
+  return btoa(value);
 }

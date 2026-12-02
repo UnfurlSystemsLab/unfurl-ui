@@ -187,6 +187,38 @@ $images = Get-ServiceImages
 foreach ($entry in $images.GetEnumerator()) {
     [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
 }
+$startupRoot = Join-Path $repoRoot '.startup'
+New-Item -ItemType Directory -Path $startupRoot -Force | Out-Null
+$composeFile = Join-Path $repoRoot 'docker-compose.dependencies.yml'
+$composeFiles = @('-f', $composeFile)
+# Installed-platform Strategy: preserve an explicitly enabled executor across startup, never infer one from workload contents.
+$workerSettingsFile = Join-Path $startupRoot 'deployment-worker.json'
+$workerEnabled = Test-Path -LiteralPath $workerSettingsFile
+if ($workerEnabled) {
+    $workerSettings = Get-Content -LiteralPath $workerSettingsFile -Raw | ConvertFrom-Json
+    if (!$workerSettings.volume -or !$workerSettings.studioImage -or !$workerSettings.workerImage -or
+            @($workerSettings.tenants).Count -eq 0 -or ($workerSettings.tenants | Where-Object { $_ -notmatch '^[a-zA-Z0-9_-]+$' })) {
+        throw 'Invalid installed deployment worker settings. Re-run Start-DeploymentWorker.ps1 with an explicit tenant list.'
+    }
+    $env:UNFURL_WORKER_VOLUME = $workerSettings.volume
+    $env:UNFURL_WORKER_TENANTS = $workerSettings.tenants -join ','
+    $env:UNFURL_WORKER_IMAGE = $workerSettings.workerImage
+    $env:UNFURL_FABRIC_IMAGE = $workerSettings.studioImage
+    $images['UNFURL_FABRIC_IMAGE'] = $workerSettings.studioImage
+    foreach ($installedImage in @($workerSettings.studioImage, $workerSettings.workerImage)) {
+        & docker image inspect $installedImage *> $null
+        if ($LASTEXITCODE -ne 0) { throw "Installed worker image $installedImage is unavailable; rebuild through Start-DeploymentWorker.ps1." }
+    }
+    $composeFiles += @('-f', (Join-Path $repoRoot 'docker-compose.worker.yml'))
+    $kubernetesSettings = Join-Path $startupRoot 'kubernetes-worker.json'
+    if (Test-Path -LiteralPath $kubernetesSettings) {
+        & (Join-Path $PSScriptRoot 'Import-KubernetesWorkerSettings.ps1') -SettingsFile $kubernetesSettings
+        $composeFiles += @('-f', (Join-Path $repoRoot 'docker-compose.kubernetes-worker.yml'))
+    }
+}
+# Adapter: preserve only explicitly installed functional testing configuration.
+$functionalCompose = Join-Path $startupRoot 'functional-tests.compose.json'
+if ($workerEnabled -and (Test-Path -LiteralPath $functionalCompose)) { $composeFiles += @('-f', $functionalCompose) }
 if ($neverPull) {
     # Never pull means every image must already be on this machine; name the missing one instead of letting compose fail.
     $docker = Resolve-Tool -Name 'docker'
@@ -199,17 +231,17 @@ if ($neverPull) {
     }
 }
 
-$startupRoot = Join-Path $repoRoot '.startup'
-New-Item -ItemType Directory -Path $startupRoot -Force | Out-Null
 Initialize-FoundryDeploymentRoot `
     -SourceRoot (Join-Path $workspaceRoot 'unfurl-foundry/deployment') `
     -TargetRoot (Join-Path $startupRoot 'foundry-deployment')
 
-$composeFile = Join-Path $repoRoot 'docker-compose.dependencies.yml'
 if (-not $neverPull) {
-    Invoke-Checked -FilePath $compose.File -Arguments ($compose.Prefix + @('-f', $composeFile, 'pull')) -WorkingDirectory $repoRoot
+    $pull = $compose.Prefix + @('-f', $composeFile, 'pull')
+    if ($workerEnabled) { $pull += @('unfurl-foundry', 'unfurl-flow') }
+    Invoke-Checked -FilePath $compose.File -Arguments $pull -WorkingDirectory $repoRoot
 }
-$up = $compose.Prefix + @('-f', $composeFile, 'up', '-d')
+$up = $compose.Prefix + $composeFiles + @('up', '-d')
+if ($workerEnabled) { $up += @('--wait', '--wait-timeout', '100') }
 if ($neverPull) { $up += @('--pull', 'never') }
 # A rebuilt local image keeps its tag, so recreate the containers: a running one never keeps the previous build.
 if ($LocalImages) { $up += '--force-recreate' }

@@ -94,6 +94,7 @@ export function renderDeploymentPlannerText(view: DeploymentPlannerView): string
   return lines.join("\n");
 }
 
+/** Adapter: resolves the scoped draft inventory; its editing cursor is not a matcher candidate filter. */
 export async function resolveDeploymentForDraft(
   client: Pick<StudioFabricClient, "resolveDeployment">,
   workspace: DraftWorkspaceState,
@@ -106,8 +107,9 @@ export async function resolveDeploymentForDraft(
     throw new Error("deployment resolution requires a ready draft workspace");
   }
   return client.resolveDeployment({
+    tenantId: workspace.session.tenantId,
+    assemblyId: workspace.session.assemblyId,
     sessionId: workspace.session.sessionId,
-    ...(workspace.session.currentCandidateId === undefined ? {} : { candidateId: workspace.session.currentCandidateId }),
     baseCatalogHash: workspace.session.baseCatalogHash,
     deploymentPolicy: deploymentPolicyFromPlannerState(plannerState)
   });

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { StudioEnvironmentProblem } from "@unfurl/fabric-validation-client";
+import { useEffect, useState } from "react";
+import { studioErrorMessage, type StudioEnvironmentProblem, type StudioDeploymentTargetDescriptor } from "@unfurl/fabric-validation-client";
 import {
   emptyEnvironmentForm,
   formFromEnvironment,
@@ -112,9 +112,42 @@ function EmitPlanFacts({ plan }: { readonly plan: NonNullable<ReturnType<typeof 
  */
 export function EnvironmentEditor({ composition }: { readonly composition: WorkbenchComposition }) {
   const environments = composition.data.environments ?? [];
+  const [targets, setTargets] = useState<readonly StudioDeploymentTargetDescriptor[]>([]);
+  const [targetError, setTargetError] = useState<string>();
+  useEffect(() => {
+    let cancelled = false;
+    setTargets([]); setTargetError(undefined);
+    composition.secretClient.deploymentTargets?.({ tenantId: composition.tenantId }).then(result => {
+      if (!Array.isArray(result) || result.some(target => typeof target.kind !== "string" || !Array.isArray(target.inputs)
+        || target.inputs.some((input: StudioDeploymentTargetDescriptor["inputs"][number]) => typeof input.key !== "string" || typeof input.label !== "string")))
+        throw new Error("Installed target schema response is invalid");
+      if (!cancelled) setTargets(result);
+    }).catch(failure => { if (!cancelled) setTargetError(studioErrorMessage(failure)); });
+    return () => { cancelled = true; };
+  }, [composition.secretClient, composition.tenantId]);
   const [editing, setEditing] = useState<{ readonly form: EnvironmentForm; readonly revision: number } | undefined>();
   const [outcome, setOutcome] = useState<EnvironmentOutcome | undefined>();
   const [saving, setSaving] = useState(false);
+  const [uploadError, setUploadError] = useState<string>();
+  const [uploading, setUploading] = useState(false);
+
+  /** Adapter: pins an uploaded configuration ZIP in the unsaved environment; saving commits the reference. */
+  async function uploadRuntimeInput(key: string, archive: File) {
+    const original = editing;
+    if (!original) return;
+    setUploading(true); setUploadError(undefined);
+    try {
+      if (!key.trim() || !composition.secretClient.uploadDeploymentRuntimeInput) throw new Error("Choose an input option and connect to live Fabric.");
+      if (archive.size > 16 * 1024 * 1024) throw new Error("Runtime ZIP must be at most 16 MiB.");
+      const result = await composition.secretClient.uploadDeploymentRuntimeInput({ tenantId: composition.tenantId, archive });
+      if (!/^sha256:[a-f0-9]{64}$/.test(result.reference)) throw new Error("Runtime input response is invalid");
+      setEditing(current => current && current.revision === original.revision && current.form.name === original.form.name ? { ...current, form: { ...current.form, options: [
+        ...current.form.options.filter(option => option.key !== `runtimeInput.${key}` && option.key !== key),
+        { key: `runtimeInput.${key}`, value: result.reference }
+      ] } } : current);
+    } catch (failure) { setUploadError(studioErrorMessage(failure)); }
+    finally { setUploading(false); }
+  }
   const problems: readonly StudioEnvironmentProblem[] = outcome?.status === "INVALID" ? outcome.problems : [];
 
   async function run(action: () => Promise<EnvironmentOutcome>) {
@@ -131,6 +164,7 @@ export function EnvironmentEditor({ composition }: { readonly composition: Workb
   return (
     <section className="inspector-card" aria-label="Environment editor">
       <h2>Deployment Environments</h2>
+      {targetError && <p className="studio-error">Target schemas unavailable: {targetError}</p>}
       <ul aria-label="Environments">
         {environments.map(environment => (
           <li key={environment.name}>
@@ -143,14 +177,32 @@ export function EnvironmentEditor({ composition }: { readonly composition: Workb
       </ul>
       <button type="button" className="secondary" onClick={() => { setOutcome(undefined); setEditing({ form: emptyEnvironmentForm(), revision: 0 }); }}>New environment</button>
       {outcome && <OutcomeNotice outcome={outcome} onReload={() => { composition.commands.reloadEnvironments(); setEditing(undefined); setOutcome(undefined); }} />}
+      {editing && <RuntimeInputUpload busy={uploading || saving} error={uploadError} onUpload={uploadRuntimeInput} />}
       {editing && (
-        <EnvironmentFormFields form={editing.form} creating={editing.revision === 0} problems={problems}
-          onChange={form => setEditing({ ...editing, form })} saving={saving}
+        <EnvironmentFormFields form={editing.form} creating={editing.revision === 0} problems={problems} targets={targets}
+          onChange={form => setEditing({ ...editing, form })} saving={saving || uploading}
           onSave={() => void run(() => composition.commands.saveEnvironment(requestFromForm(editing.form, editing.revision)))}
           onCancel={() => { setEditing(undefined); setOutcome(undefined); }} />
       )}
     </section>
   );
+}
+
+/** Input adapter: uploads non-secret configuration directories as ZIPs; input keys use the emitter's existing contract. */
+function RuntimeInputUpload({ busy, error, onUpload }: { readonly busy: boolean; readonly error?: string | undefined;
+    readonly onUpload: (key: string, archive: File) => Promise<void> }) {
+  const [key, setKey] = useState("");
+  return <fieldset disabled={busy}>
+    <legend>Runtime configuration input</legend>
+    <p>Upload the contents of a runtime configuration directory as a ZIP. Keep secrets in Configure deployment secrets.</p>
+    <label>Input option<input value={key} onChange={event => setKey(event.target.value)}
+      placeholder="Operator input option, such as serviceConfigPath.my-service" /></label>
+    <label>Runtime configuration ZIP<input type="file" accept=".zip,application/zip" onChange={event => {
+      const file = event.target.files?.[0]; if (file) void onUpload(key.trim(), file); event.target.value = "";
+    }} /></label>
+    {busy && <p>Uploading runtime configuration&hellip;</p>}
+    {error && <p className="studio-error" role="alert">{error}</p>}
+  </fieldset>;
 }
 
 /** What the last save or delete came to: saved, a conflict with a reload action, Fabric's problems, or a failure. */
@@ -177,33 +229,50 @@ function OutcomeNotice({ outcome, onReload }: { readonly outcome: EnvironmentOut
  * shows the problems Fabric named for its path, and a problem no field names is listed under the form. Exported so the
  * placement of Fabric's problems can be rendered on its own.
  */
-export function EnvironmentFormFields({ form, creating, problems, onChange, onSave, onCancel, saving }: {
+export function EnvironmentFormFields({ form, creating, problems, onChange, onSave, onCancel, saving, targets = [] }: {
   readonly form: EnvironmentForm; readonly creating: boolean; readonly problems: readonly StudioEnvironmentProblem[];
   readonly onChange: (form: EnvironmentForm) => void; readonly onSave: () => void; readonly onCancel: () => void; readonly saving: boolean;
+  readonly targets?: readonly StudioDeploymentTargetDescriptor[];
 }) {
   const set = <K extends keyof EnvironmentForm>(key: K) => (value: EnvironmentForm[K]) => onChange({ ...form, [key]: value });
   const unplaced = problems.filter(problem => !PLACED_PATHS.some(path => problem.path === path || problem.path.startsWith(`${path}.`)));
+  const fields = targets.find(target => target.kind === form.kind)?.inputs ?? [];
+  const declaredKeys = new Set(fields.map(field => field.key));
   return (
     <form aria-label="Environment" onSubmit={event => { event.preventDefault(); onSave(); }}>
-      <fieldset>
+      <fieldset disabled={saving}>
         <legend>Target</legend>
         <Field label="Name" value={form.name} onChange={set("name")} disabled={!creating} problems={problemsAt(problems, "name")} />
-        <Field label="Kind" value={form.kind} onChange={set("kind")} hint="for example local-compose or k8s" problems={problemsAt(problems, "target.kind")} />
+        <label>Kind<input value={form.kind} list="studio-installed-target-kinds" onChange={event => set("kind")(event.target.value)} />
+          <datalist id="studio-installed-target-kinds">{targets.map(target => <option key={target.kind} value={target.kind} />)}</datalist>
+          <ProblemList problems={problemsAt(problems, "target.kind")} />
+        </label>
+        {fields.map(field => field.key === "runtimeSettings" ? <Lines key={field.key} label={field.label}
+          value={form.options.find(option => option.key === field.key)?.value ?? ""}
+          hint='{"my-service":{"image":"my-image:tag","publishedPorts":{"8080":18080}}}'
+          problems={problemsAt(problems, `target.options.${field.key}`)} onChange={value => set("options")([
+            ...form.options.filter(option => option.key !== field.key), ...(value ? [{ key: field.key, value }] : [])])} /> : <Field key={field.key} label={`${field.label}${field.required ? " (required)" : ""}`}
+          value={form.options.find(option => option.key === field.key)?.value ?? ""}
+          hint={field.secretReference ? "secret:// reference only" : ""}
+          problems={problemsAt(problems, `target.options.${field.key}`)} onChange={value => set("options")([
+            ...form.options.filter(option => option.key !== field.key), ...(value ? [{ key: field.key, value }] : [])])} />)}
         <Field label="Environment" value={form.environment} onChange={set("environment")} problems={[]} />
         <Field label="Region" value={form.region} onChange={set("region")} problems={[]} />
         <Field label="Endpoint" value={form.endpoint} onChange={set("endpoint")} problems={[]} />
-        <Rows label="Options" rows={form.options} onChange={set("options")} problems={problemsAt(problems, "target.options")} />
+        <Rows label="Options" rows={form.options.filter(option => !declaredKeys.has(option.key))}
+          onChange={rows => set("options")([...form.options.filter(option => declaredKeys.has(option.key)), ...rows])}
+          problems={problemsAt(problems, "target.options")} />
         <Lines label="Credential references" value={form.credentialRefs} onChange={set("credentialRefs")} hint="names or labels, one per line; never a value"
           problems={problems.filter(problem => problem.path === "target")} />
       </fieldset>
-      <fieldset>
+      <fieldset disabled={saving}>
         <legend>Runtime bindings</legend>
         <Rows label="Service base URLs" rows={form.serviceBaseUrls} keyLabel="Provider claim URI" valueLabel="URL" onChange={set("serviceBaseUrls")}
           problems={problemsAt(problems, "bindings.serviceBaseUrls")} />
         <Field label="Runtime timeout (ms)" type="number" value={form.timeoutMs} onChange={set("timeoutMs")} problems={problemsAt(problems, "bindings.timeoutMs")} />
         <Field label="Telemetry namespace" value={form.telemetryNamespace} onChange={set("telemetryNamespace")} problems={[]} />
       </fieldset>
-      <fieldset>
+      <fieldset disabled={saving}>
         <legend>Identity</legend>
         <label className="studio-checkbox">
           <input type="checkbox" checked={form.identityOn} onChange={event => onChange({ ...form, identityOn: event.target.checked })} />
@@ -224,7 +293,7 @@ export function EnvironmentFormFields({ form, creating, problems, onChange, onSa
           </>
         )}
       </fieldset>
-      <fieldset>
+      <fieldset disabled={saving}>
         <legend>Hosted components and documentation</legend>
         <Lines label="Hosted component configuration" value={form.componentConfig} onChange={set("componentConfig")} hint="<claimUri>#<key>=<value>, one per line" problems={problemsAt(problems, "bindings.componentConfig")} />
         <Field label="Default documentation visibility" value={form.visibilityDefault} onChange={set("visibilityDefault")} hint="public, internal or private" problems={problemsAt(problems, "bindings.documentation")} />
@@ -236,7 +305,7 @@ export function EnvironmentFormFields({ form, creating, problems, onChange, onSa
       {unplaced.length > 0 && <ProblemList problems={unplaced} />}
       <div className="button-row">
         <button type="submit" disabled={saving}>{creating ? "Create environment" : "Save environment"}</button>
-        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+        <button type="button" className="secondary" disabled={saving} onClick={onCancel}>Cancel</button>
       </div>
     </form>
   );

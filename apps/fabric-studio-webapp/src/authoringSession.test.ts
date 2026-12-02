@@ -170,7 +170,6 @@ describe("authoring session", () => {
       tenantId: "tenant-local",
       assemblyId: "assembly-demo",
       sessionId: "studio-session-123",
-      candidateId: "cand-next",
       deploymentPolicy: proposal().deploymentPolicy
     });
     assert.deepEqual(calls.at(-1), {
