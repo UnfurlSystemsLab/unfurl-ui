@@ -1558,3 +1558,6 @@ references behind the deployment SPI test port. Results are deployment/environme
 browser-local simulated runtime facts. Details and limits follow D-FT in
 `../../unfurl-deployment/docs/LLD-deployment-lifecycle.md`. This does not add runtime chat or let a
 component webapp import another product's implementation.
+
+## Automatic runtime folder packaging
+See [the Studio LLD](LLD-studio-viewpoints-and-perspectives.md#automatic-runtime-folder-packaging) for folder selection, archive validation, limits and upload behavior.

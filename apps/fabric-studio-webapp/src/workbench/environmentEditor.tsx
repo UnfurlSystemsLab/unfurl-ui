@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { runtimeFolderArchive } from "./runtimeFolderArchive.js";
 import { studioErrorMessage, type StudioEnvironmentProblem, type StudioDeploymentTargetDescriptor } from "@unfurl/fabric-validation-client";
 import {
   emptyEnvironmentForm,
@@ -188,17 +189,37 @@ export function EnvironmentEditor({ composition }: { readonly composition: Workb
   );
 }
 
-/** Input adapter: uploads non-secret configuration directories as ZIPs; input keys use the emitter's existing contract. */
+/** Input Adapter: automatically packages browser-selected folders or accepts existing ZIPs through the same runtime-input port. */
 function RuntimeInputUpload({ busy, error, onUpload }: { readonly busy: boolean; readonly error?: string | undefined;
     readonly onUpload: (key: string, archive: File) => Promise<void> }) {
   const [key, setKey] = useState("");
-  return <fieldset disabled={busy}>
+  const [packing, setPacking] = useState(false);
+  const [packingError, setPackingError] = useState<string>();
+  /** Adapter: packages the selected root contents and hands the ZIP to the same scoped upload command. */
+  async function uploadFolder(files: readonly File[]) {
+    setPackingError(undefined);
+    if (!key.trim()) { setPackingError("Enter an input option before selecting a folder."); return; }
+    setPacking(true);
+    try { await onUpload(key.trim(), await runtimeFolderArchive(files)); }
+    catch (failure) { setPackingError(studioErrorMessage(failure)); }
+    finally { setPacking(false); }
+  }
+  return <fieldset disabled={busy || packing}>
     <legend>Runtime configuration input</legend>
-    <p>Upload the contents of a runtime configuration directory as a ZIP. Keep secrets in Configure deployment secrets.</p>
+    <p>Select a non-secret runtime configuration folder. Studio creates and uploads the ZIP with the folder contents at its root. Keep secrets in Configure deployment secrets.</p>
     <label>Input option<input value={key} onChange={event => setKey(event.target.value)}
       placeholder="Operator input option, such as serviceConfigPath.my-service" /></label>
+    <label>Runtime configuration folder<input type="file" multiple {...{ webkitdirectory: "", directory: "" }} onChange={event => {
+      const files = Array.from(event.target.files ?? []); event.target.value = "";
+      if (files.length) void uploadFolder(files);
+    }} /></label>
+    <p>If folder selection is unavailable in this browser, upload an existing ZIP below.</p>
+    {packing && <p role="status">Packaging and uploading configuration folder&hellip;</p>}
+    {packingError && <p className="studio-error" role="alert">{packingError}</p>}
     <label>Runtime configuration ZIP<input type="file" accept=".zip,application/zip" onChange={event => {
-      const file = event.target.files?.[0]; if (file) void onUpload(key.trim(), file); event.target.value = "";
+      const file = event.target.files?.[0];
+      if (file) { setPackingError(undefined); void onUpload(key.trim(), file); }
+      event.target.value = "";
     }} /></label>
     {busy && <p>Uploading runtime configuration&hellip;</p>}
     {error && <p className="studio-error" role="alert">{error}</p>}
