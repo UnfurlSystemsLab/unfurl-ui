@@ -11,6 +11,8 @@ export function DeploymentExecutionCard({ client, tenantId, assemblyId, plan, po
   const environment = explicitEnvironment ?? plan?.environment ?? "";
   const environmentHash = explicitHash ?? plan?.environmentSha256;
   const [sourceId, setSourceId] = useState("");
+  const [recoveryReason, setRecoveryReason] = useState("");
+  const [acknowledgeEffects, setAcknowledgeEffects] = useState(false);
   const [confirmation, setConfirmation] = useState<string>();
   const actionIdentity = useRef<{ action: string; source: string; id: string }>();
   const [capabilities, setCapabilities] = useState<Awaited<ReturnType<NonNullable<Client["deploymentCapabilities"]>>>>();
@@ -82,8 +84,6 @@ export function DeploymentExecutionCard({ client, tenantId, assemblyId, plan, po
     } catch (failure) { setError(studioErrorMessage(failure)); }
     finally { setBusy(false); }
   }
-  const [recoveryReason, setRecoveryReason] = useState("");
-  const [acknowledgeEffects, setAcknowledgeEffects] = useState(false);
   const sources = operations.filter(operation => (operation.action ?? "APPLY") === "APPLY" && !["QUEUED", "RUNNING"].includes(operation.status));
   const running = operations.some(operation => operation.status === "RUNNING" || operation.status === "QUEUED" || (operation.status === "UNKNOWN" && !["INSPECT", "VALIDATE"].includes(operation.action ?? "APPLY")));
   const canApply = client.deploySession && capabilities?.availability.available && capabilities.descriptor?.actions.includes("APPLY");

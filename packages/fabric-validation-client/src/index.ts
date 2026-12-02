@@ -1219,9 +1219,9 @@ export interface StudioFabricClient {
   /** Platform-installed target schemas; application users never register these through the catalog. */
   /** Stores a non-secret ZIP as an immutable tenant runtime-input reference. */
   readonly uploadDeploymentRuntimeInput?: (request: { tenantId: string; archive: Blob }) => Promise<{ reference: string }>;
-  /** Executes one advertised action against a retained deployment and immutable environment snapshot. */
   /** Explicit operator recovery releases an uncertain journal without replaying or claiming rollback. */
   readonly reconcileDeployment?: (request: { tenantId: string; environment: string; operationId: string; acknowledgeEffects: boolean; reason: string }) => Promise<StudioDeploymentOperation>;
+  /** Executes one advertised action against a retained deployment and immutable environment snapshot. */
   readonly deploymentAction?: (request: { tenantId: string; environment: string; sourceDeploymentId: string; environmentHash: string; operationId: string; action: string }) => Promise<StudioDeploymentOperation>;
   readonly deploymentTargets?: (request: { tenantId: string }) => Promise<readonly StudioDeploymentTargetDescriptor[]>;
   /** Installed target capabilities and current execution prerequisites, separate from workload health. */
