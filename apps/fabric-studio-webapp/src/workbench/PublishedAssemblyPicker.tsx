@@ -51,7 +51,7 @@ export function PublishedAssemblyPicker({ client, tenantId, assemblyId, onOpen }
     </details>}
     {error && <p role="alert" className="studio-error">{error}</p>}
     <button type="button" className="secondary" disabled={busy || loading} onClick={() => setRetry(value => value + 1)}>Refresh releases</button>
-    {loading ? <p className="live-data-notice">Loading verified releases?</p> : error && releases.length === 0 ? null : releases.length === 0 ? <p className="live-data-notice">No published releases are configured for this tenant.</p> : <>
+    {loading ? <p className="live-data-notice">Loading verified releases&hellip;</p> : error && releases.length === 0 ? null : releases.length === 0 ? <p className="live-data-notice">No published releases are configured for this tenant.</p> : <>
       <label>Published release<select value={releaseId} disabled={busy} onChange={event => setReleaseId(event.target.value)}>
         <option value="">Choose a release</option>
         {releases.map(item => <option key={item.id} value={item.id}>{item.uri} {item.version} ({item.family}, {item.profile})</option>)}

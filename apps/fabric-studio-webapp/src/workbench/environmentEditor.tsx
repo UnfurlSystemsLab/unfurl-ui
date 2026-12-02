@@ -200,7 +200,7 @@ function RuntimeInputUpload({ busy, error, onUpload }: { readonly busy: boolean;
     <label>Runtime configuration ZIP<input type="file" accept=".zip,application/zip" onChange={event => {
       const file = event.target.files?.[0]; if (file) void onUpload(key.trim(), file); event.target.value = "";
     }} /></label>
-    {busy && <p>Uploading runtime configuration?</p>}
+    {busy && <p>Uploading runtime configuration&hellip;</p>}
     {error && <p className="studio-error" role="alert">{error}</p>}
   </fieldset>;
 }

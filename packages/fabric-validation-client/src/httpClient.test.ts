@@ -1179,3 +1179,26 @@ it("routes functional tests and cancellation to the selected environment", async
   assert.equal(JSON.parse(calls[0]!.body!).acknowledgeEffects, true);
   assert.match(calls[1]!.input, /functional-tests\/run\/cancel$/);
 });
+
+/** Every functional endpoint must preserve identity/membership just like deployment, in both authenticated and trusted-network use. */
+it("authenticates all functional endpoints and explicit uncertainty recovery", async () => {
+  for (const authenticated of [false, true]) {
+    const seen: string[] = [];
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.test",
+      ...(authenticated ? { userId: "operator", tenantMemberships: ["tenant"] } : {}),
+      fetch: async (url, init) => {
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get("X-Unfurl-Tenant"), "tenant");
+        if (authenticated) {
+          assert.equal(headers.get("X-Unfurl-User"), "operator");
+          assert.equal(headers.get("X-Unfurl-Tenant-Memberships"), "tenant");
+        }
+        seen.push(String(url)); return new Response(JSON.stringify({ id: "run" }));
+      } });
+    await client.functionalTestCapabilities!({ tenantId: "tenant", environment: "dev" });
+    await client.runFunctionalTests!({ tenantId: "tenant", environment: "dev", sourceDeploymentId: "source", environmentHash: "hash", operationId: "run", acknowledgeEffects: true, suite: { version: 1, name: "test", cases: [] } });
+    await client.cancelFunctionalTests!({ tenantId: "tenant", environment: "dev", operationId: "run" });
+    await client.reconcileDeployment!({ tenantId: "tenant", environment: "dev", operationId: "run", acknowledgeEffects: true, reason: "inspected" });
+    assert.equal(seen.length, 4);
+  }
+});

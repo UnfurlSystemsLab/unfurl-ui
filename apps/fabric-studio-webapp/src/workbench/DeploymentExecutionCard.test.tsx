@@ -99,3 +99,25 @@ it("submits source-pinned Kubernetes lifecycle actions independently of compile"
   assert.equal((requests[1] as {environmentHash:string}).environmentHash, "env");
   await act(async () => view.unmount());
 });
+
+/** Uncertain effects block deploy until an operator supplies both acknowledgment and a recovery reason. */
+it("requires explicit acknowledgment before releasing an uncertain operation", async () => {
+  const requests: unknown[] = [];
+  const operation = { id: "uncertain-id", environment: "dev", contractHash: "contract", environmentHash: "env-hash", action: "APPLY", status: "UNKNOWN", message: "uncertain", updatedAt: "now" };
+  const client = {
+    deploymentCapabilities: async () => ({ descriptor: { kind: "local-compose", actions: ["APPLY"] }, availability: { available: true, message: "Ready" } }),
+    deploymentHistory: async () => [operation],
+    reconcileDeployment: async (request: unknown) => { requests.push(request); return { ...operation, status: "FAILED" }; }
+  };
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<DeploymentExecutionCard client={client} tenantId="tenant" assemblyId="assembly" plan={plan} />); });
+  const recovery = () => view.root.findAllByType("button").find(item => item.children.join("").startsWith("Acknowledge uncertainty"))!;
+  assert.equal(recovery().props.disabled, true);
+  await act(async () => { view.root.findAllByType("input").find(item => item.props.maxLength === 1000)!.props.onChange({ target: { value: "Inspected target; accept uncertainty" } }); });
+  assert.equal(recovery().props.disabled, true);
+  await act(async () => { view.root.findAllByType("input").find(item => item.props.type === "checkbox")!.props.onChange({ target: { checked: true } }); });
+  assert.equal(recovery().props.disabled, false);
+  await act(async () => { await recovery().props.onClick(); });
+  assert.deepEqual(requests, [{ tenantId: "tenant", environment: "dev", operationId: "uncertain-id", acknowledgeEffects: true, reason: "Inspected target; accept uncertainty" }]);
+  await act(async () => view.unmount());
+});

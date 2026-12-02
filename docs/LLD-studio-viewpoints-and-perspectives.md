@@ -806,3 +806,6 @@ Fabric pins suite/source identities and reuses worker authorization and deployme
 The worker resolves platform service aliases and credentials, observes deployment drift and runs
 bounded HTTP assertions behind the neutral FunctionalTestRunner port. No health-check substitution,
 raw response disclosure, arbitrary executable upload or automatic replay is allowed.
+
+## Review corrections: authenticated testing and uncertainty recovery
+All functional-test calls carry the same tenant and identity headers as deployment calls. UNKNOWN history entries expose explicit operator reconciliation with effect acknowledgment and a mandatory reason; inspection alone never claims uncertain effects resolved. Reconciliation is tenant/operator authorized and does not replay any operation. Loading ellipses and source separators use Unicode escapes/entities to preserve source encoding.

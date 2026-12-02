@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { studioErrorMessage, type EmitPlanResponse, type StudioDeploymentOperation, type StudioFabricClient, type DeploymentPolicyDraft } from "@unfurl/fabric-validation-client";
 
-type Client = Pick<StudioFabricClient, "deploymentCapabilities" | "deploymentHistory" | "deploySession" | "deploymentAction">;
+type Client = Pick<StudioFabricClient, "deploymentCapabilities" | "deploymentHistory" | "deploySession" | "deploymentAction" | "reconcileDeployment">;
 
 /** Facade: executes the selected target's advertised apply and polls durable history; never invents runtime health. */
 export function DeploymentExecutionCard({ client, tenantId, assemblyId, plan, policy, environment: explicitEnvironment, environmentHash: explicitHash }: {
@@ -71,6 +71,19 @@ export function DeploymentExecutionCard({ client, tenantId, assemblyId, plan, po
     } catch (failure) { setError(studioErrorMessage(failure)); }
     finally { setBusy(false); }
   }
+  /** Recovery adapter: explicit operator acknowledgment never replays an uncertain deployment or asserts rollback. */
+  async function reconcile(id: string) {
+    if (!client.reconcileDeployment || !recoveryReason.trim() || !acknowledgeEffects) return;
+    setBusy(true); setError(undefined);
+    try {
+      await client.reconcileDeployment({ tenantId, environment, operationId: id, acknowledgeEffects, reason: recoveryReason });
+      actionIdentity.current = undefined; operationId.current = undefined;
+      setRecoveryReason(""); setAcknowledgeEffects(false); setReload(value => value + 1);
+    } catch (failure) { setError(studioErrorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+  const [recoveryReason, setRecoveryReason] = useState("");
+  const [acknowledgeEffects, setAcknowledgeEffects] = useState(false);
   const sources = operations.filter(operation => (operation.action ?? "APPLY") === "APPLY" && !["QUEUED", "RUNNING"].includes(operation.status));
   const running = operations.some(operation => operation.status === "RUNNING" || operation.status === "QUEUED" || (operation.status === "UNKNOWN" && !["INSPECT", "VALIDATE"].includes(operation.action ?? "APPLY")));
   const canApply = client.deploySession && capabilities?.availability.available && capabilities.descriptor?.actions.includes("APPLY");
@@ -85,7 +98,7 @@ export function DeploymentExecutionCard({ client, tenantId, assemblyId, plan, po
     {client.deploymentAction && sources.length > 0 && <fieldset disabled={busy}>
       <legend>Deployed resources</legend>
       <label>Source deployment<select value={sourceId || sources[0]?.id} onChange={event => { setSourceId(event.target.value); setConfirmation(undefined); }}>
-        {sources.map(source => <option key={source.id} value={source.id}>{source.id.slice(0, 8)} ? {source.status} ? {source.contractHash.slice(0, 12)}</option>)}
+        {sources.map(source => <option key={source.id} value={source.id}>{source.id.slice(0, 8)} &middot; {source.status} &middot; {source.contractHash.slice(0, 12)}</option>)}
       </select></label>
       {[['VALIDATE', 'Validate deployment'], ['INSPECT', 'Inspect live resources'], ['STOP', 'Stop deployment'], ['RESUME', 'Resume deployment'], ['REMOVE', 'Remove deployment']].map(([action, label]) =>
         capabilities?.descriptor?.actions.includes(action!) && <button type="button" key={action} className="secondary"
@@ -96,6 +109,14 @@ export function DeploymentExecutionCard({ client, tenantId, assemblyId, plan, po
         <button type="button" className="secondary" onClick={() => setConfirmation(undefined)}>Cancel</button></div>}
     </fieldset>}
     <button type="button" className="secondary" onClick={() => setReload(value => value + 1)}>Refresh deployment status</button>
+    {client.reconcileDeployment && operations.some(item => item.status === "UNKNOWN") && <fieldset disabled={busy || operations.some(item => ["RUNNING", "QUEUED"].includes(item.status))}>
+      <legend>Recover uncertain operation</legend>
+      <p>Inspect target resources first. Acknowledgment releases the environment; it does not replay or undo effects.</p>
+      <label>Recovery reason<input value={recoveryReason} maxLength={1000} onChange={event => setRecoveryReason(event.target.value)} /></label>
+      <label><input type="checkbox" checked={acknowledgeEffects} onChange={event => setAcknowledgeEffects(event.target.checked)} />I acknowledge that uncertain effects may remain</label>
+      {operations.filter(item => item.status === "UNKNOWN").map(item => <button key={item.id} type="button"
+        disabled={!acknowledgeEffects || !recoveryReason.trim()} onClick={() => void reconcile(item.id)}>Acknowledge uncertainty {item.id.slice(0, 8)}</button>)}
+    </fieldset>}
     {operations.length > 0 && <ul aria-label="Deployment operations">{operations.map(operation => <li key={operation.id}>
       <strong>{operation.action ?? "APPLY"} {operation.status}</strong>: {operation.message}<br />Contract {operation.contractHash.slice(0, 12)}
       {operation.observations && Object.keys(operation.observations).length > 0 && <ul aria-label="Startup observations">
