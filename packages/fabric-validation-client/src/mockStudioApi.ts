@@ -1,6 +1,8 @@
 import type { StudioDraftSession } from "@unfurl/fabric-scene-model";
 import type { VisualCatalogEntry } from "@unfurl/visual-manifest";
 import type {
+  PublishedAssembly,
+  ReleaseOrigin,
   CompileDraftCandidateResponse,
   AuthoringConverseResponse,
   CreateDraftCompositionRequest,
@@ -37,6 +39,10 @@ import type {
 import { DEFAULT_STUDIO_ASSEMBLY_ID, DEFAULT_STUDIO_TENANT_ID } from "./httpClient.js";
 
 export type MockStudioApiFixtures = {
+  /** Explicit offline release fixtures; empty by default, never presented as verified live releases. */
+  readonly publishedAssemblies?: readonly PublishedAssembly[];
+  readonly publishedAssemblyForks?: Readonly<Record<string, { readonly session: StudioDraftSession; readonly origin: ReleaseOrigin }>>;
+
   readonly catalog?: ListCatalogVisualsResponse;
   readonly compositionView?: LoadCompositionViewResponse;
   readonly session?: StudioDraftSession;
@@ -394,7 +400,8 @@ export const studioApiExampleAsset: StudioVisualAsset = {
 };
 
 export function createMockStudioApiFetch(fixtures: MockStudioApiFixtures = {}): FetchLike {
-  const session = fixtures.session ?? studioApiExampleSession;
+  let session = structuredClone(fixtures.session ?? studioApiExampleSession);
+  const releaseOrigins = new Map<string, ReleaseOrigin>();
   let catalog = fixtures.catalog ?? studioApiExampleCatalog;
   let files = [...(fixtures.files ?? [catalogFile(session.tenantId, catalog, 1)])];
   let sessionHistory = [...(fixtures.sessionHistory ?? [sessionHistoryItem(session, files.length)])];
@@ -404,7 +411,52 @@ export function createMockStudioApiFetch(fixtures: MockStudioApiFixtures = {}): 
     const url = new URL(input);
     const method = init?.method ?? "GET";
     const path = url.pathname;
+    if (/^\/studio\/tenants\/[^/]+\/deployment-runtime-inputs$/.test(path))
+      return new Response(JSON.stringify({ error: "Runtime input storage requires a live Fabric host." }),
+        { status: 400, headers: { "Content-Type": "application/json" } });
+    if (/\/functional-test-capabilities$/.test(path))
+      return new Response(JSON.stringify({ available: false, version: "http-functional/1", services: [], message: "Functional testing requires a live authorized execution worker." }), { headers: { "Content-Type": "application/json" } });
+    if (/\/functional-tests(?:\/[^/]+\/cancel)?$/.test(path))
+      return new Response(JSON.stringify({ error: "Fixture mode cannot execute functional tests." }), { status: 400, headers: { "Content-Type": "application/json" } });
+    if (/^\/studio\/tenants\/[^/]+\/deployment-targets$/.test(path))
+      return new Response("[]", { headers: { "Content-Type": "application/json" } });
+    if (/^\/studio\/tenants\/[^/]+\/deployment-environments\/[^/]+\/capabilities$/.test(path))
+      return new Response(JSON.stringify({ availability: { available: false, message: "Deployment execution is unavailable in fixture mode; connect to Fabric." } }),
+        { headers: { "Content-Type": "application/json" } });
+    if (/^\/studio\/tenants\/[^/]+\/(?:deployment-environments\/[^/]+|assemblies\/[^/]+\/sessions\/[^/]+)\/(?:deployments|deployment-actions)$/.test(path))
+      return new Response(JSON.stringify({ error: "Deployment operations require a live Fabric host; fixture mode cannot deploy." }),
+        { status: 400, headers: { "Content-Type": "application/json" } });
+    if (/^\/studio\/tenants\/[^/]+\/deployment-environments\/[^/]+\/secrets(?:\/[^/]+)?$/.test(path)) {
+      return new Response(JSON.stringify({ error: "Deployment secret provisioning is unavailable in fixture mode; connect to Fabric." }),
+        { status: 400, headers: { "Content-Type": "application/json" } });
+    }
+    if (/^\/studio\/tenants\/[^/]+\/signing-key(?:\/trust)?$/.test(path)) {
+      return new Response(JSON.stringify({ error: "Signing key provisioning is unavailable in fixture mode; connect to Fabric for real signing keys." }),
+        { status: 400, headers: { "Content-Type": "application/json" } });
+    }
 
+    if (method === "GET" && path === `/studio/tenants/${encodeURIComponent(session.tenantId)}/published-assemblies`) {
+      return ok(fixtures.publishedAssemblies ?? []);
+    }
+    const forkPrefix = `/studio/tenants/${encodeURIComponent(session.tenantId)}/assemblies/`;
+    if (path.startsWith(forkPrefix) && path.endsWith("/fork-release")) {
+      const assembly = decodeURIComponent(path.slice(forkPrefix.length, -"/fork-release".length));
+      if (!assembly || assembly.includes("/")) return failed(400, { error: "ASSEMBLY_ID_INVALID" });
+      if (method === "GET") return ok(releaseOrigins.get(assembly) ?? {});
+      if (method === "POST") {
+        const body = parseJson<{ readonly releaseId?: string; readonly displayName?: string }>(init?.body);
+        const release = fixtures.publishedAssemblies?.find(item => item.id === body?.releaseId);
+        const fork = body?.releaseId ? fixtures.publishedAssemblyForks?.[body.releaseId] : undefined;
+        if (!release || !fork) return failed(400, { error: "RELEASE_UNKNOWN: no explicit fork fixture for this release" });
+        if (releaseOrigins.has(assembly) || (assembly === session.assemblyId && openDraft)) return failed(400, { error: "ASSEMBLY_EXISTS" });
+        session = { ...structuredClone(fork.session), tenantId: session.tenantId, assemblyId: assembly,
+          sessionId: `${fork.session.sessionId}-fork-${assembly}`, displayName: body?.displayName || assembly, compileRecords: [] };
+        releaseOrigins.set(assembly, structuredClone(fork.origin));
+        openDraft = session.sessionId;
+        sessionHistory = [sessionHistoryItem(session, files.length), ...sessionHistory];
+        return ok<CreateDraftCompositionResponse>({ session });
+      }
+    }
     if (method === "GET" && (path === "/studio/catalog" || path === `/studio/tenants/${encodeURIComponent(session.tenantId)}/catalog`)) {
       return ok(catalog);
     }

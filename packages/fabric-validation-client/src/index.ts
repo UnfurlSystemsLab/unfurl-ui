@@ -1194,7 +1194,60 @@ export type StudioScoreBreakdown = {
   readonly explanation: string;
 };
 
+/** Verified metadata of a tenant-approved published assembly; host paths never reach the browser. */
+export type PublishedAssembly = { readonly id: string; readonly uri: string; readonly version: string;
+  readonly family: string; readonly profile: string };
+/** Immutable origin of an editable release fork; workload configuration is outside this source. */
+export type ReleaseOrigin = { readonly uri?: string; readonly version?: string; readonly manifestHash?: string;
+  readonly definitionYaml?: string; readonly needsYaml?: string; readonly family?: string; readonly profile?: string };
+
+/** Public identity returned by Fabric; private signing material never enters the client. */
+export type StudioSigningKeyStatus = {
+  readonly configured: boolean;
+  readonly source: "NONE" | "TENANT" | "OPERATOR";
+  readonly fingerprint: string;
+  readonly publicKeyPem: string;
+  readonly trusted: boolean;
+  /** When true, approval is controlled by the host trust directory and is read-only in tenant Studio. */
+  readonly trustManagedByOperator?: boolean;
+};
+
+/** Secret metadata uses opaque revisions, never hashes/fingerprints derived from secret values. */
+export type StudioDeploymentSecretStatus = { readonly revision: string; readonly configuredNames: readonly string[] };
+
 export interface StudioFabricClient {
+  /** Platform-installed target schemas; application users never register these through the catalog. */
+  /** Stores a non-secret ZIP as an immutable tenant runtime-input reference. */
+  readonly uploadDeploymentRuntimeInput?: (request: { tenantId: string; archive: Blob }) => Promise<{ reference: string }>;
+  /** Executes one advertised action against a retained deployment and immutable environment snapshot. */
+  readonly deploymentAction?: (request: { tenantId: string; environment: string; sourceDeploymentId: string; environmentHash: string; operationId: string; action: string }) => Promise<StudioDeploymentOperation>;
+  readonly deploymentTargets?: (request: { tenantId: string }) => Promise<readonly StudioDeploymentTargetDescriptor[]>;
+  /** Installed target capabilities and current execution prerequisites, separate from workload health. */
+  readonly deploymentCapabilities?: (request: { tenantId: string; environment: string }) => Promise<{ descriptor?: { kind: string; actions: readonly string[] }; availability: { available: boolean; message: string } }>;
+  /** Durable operation history scoped to one tenant environment. */
+  readonly functionalTestCapabilities?: (request: { tenantId: string; environment: string }) => Promise<FunctionalTestCapabilities>;
+  readonly runFunctionalTests?: (request: { tenantId: string; environment: string; sourceDeploymentId: string; environmentHash: string; operationId: string; acknowledgeEffects: boolean; suite: FunctionalTestSuite }) => Promise<StudioDeploymentOperation>;
+  readonly cancelFunctionalTests?: (request: { tenantId: string; environment: string; operationId: string }) => Promise<{ requested: boolean; message: string }>;
+  readonly deploymentHistory?: (request: { tenantId: string; environment: string }) => Promise<readonly StudioDeploymentOperation[]>;
+  /** Starts actual apply against the exact compiled and environment snapshots supplied by the preview. */
+  readonly deploySession?: (request: { tenantId: string; assemblyId: string; sessionId: string; environment: string; operationId: string; contractHash: string; environmentHash: string; deploymentPolicy?: DeploymentPolicyDraft }) => Promise<StudioDeploymentOperation>;
+  /** Availability metadata only; secret values never return through Studio HTTP. */
+  readonly getDeploymentSecrets?: (request: { readonly tenantId: string; readonly environment: string }) => Promise<StudioDeploymentSecretStatus>;
+  /** Write-only scoped provisioning; callers must not persist, log or render the value. */
+  readonly saveDeploymentSecret?: (request: { readonly tenantId: string; readonly environment: string; readonly name: string; readonly expectedRevision: string; readonly value: string }) => Promise<StudioDeploymentSecretStatus>;
+  /** Explicit revision-checked removal of a runtime value. */
+  readonly removeDeploymentSecret?: (request: { readonly tenantId: string; readonly environment: string; readonly name: string; readonly expectedRevision: string }) => Promise<StudioDeploymentSecretStatus>;
+  /** Queries the addressed tenant's public signing setup. */
+  readonly getSigningKey?: (request: { readonly tenantId: string }) => Promise<StudioSigningKeyStatus>;
+  /** Provisions a durable server-side key once; does not approve trust or compile. */
+  readonly generateSigningKey?: (request: { readonly tenantId: string }) => Promise<StudioSigningKeyStatus>;
+  /** Approves the exact displayed public fingerprint independently from generation. */
+  readonly trustSigningKey?: (request: { readonly tenantId: string; readonly fingerprint: string }) => Promise<StudioSigningKeyStatus>;
+  listPublishedAssemblies?: (request: { readonly tenantId: string }) => Promise<readonly PublishedAssembly[]>;
+  forkPublishedAssembly?: (request: { readonly tenantId: string; readonly assemblyId: string; readonly releaseId: string;
+    readonly displayName: string }) => Promise<CreateDraftCompositionResponse>;
+  loadReleaseOrigin?: (request: { readonly tenantId: string; readonly assemblyId: string }) => Promise<ReleaseOrigin>;
+
   readonly listCatalogVisuals: (request?: ListCatalogVisualsRequest) => Promise<ListCatalogVisualsResponse>;
   readonly listStudioFiles?: (request?: ListStudioFilesRequest) => Promise<readonly StudioFileRecord[]>;
   readonly listSessionHistory?: (request?: ListStudioSessionHistoryRequest) => Promise<readonly StudioSessionHistoryItem[]>;
@@ -1246,5 +1299,28 @@ export interface StudioFabricClient {
   readonly getVisualAsset: (assetId: string) => Promise<StudioVisualAsset>;
 }
 
+/** Apply history is not observed runtime health; UNKNOWN requires inspection before retry. */
+export type StudioDeploymentOperation = { readonly workloadSha256?: string | null; readonly id: string; readonly environment: string; readonly contractHash: string;
+  readonly environmentHash: string; readonly status: string; readonly message: string; readonly updatedAt: string; readonly observations?: Readonly<Record<string, string>>; readonly action?: string; readonly sourceDeploymentId?: string | null };
+
+/** Target option fields are selected by kind and saved in the existing environment options map. */
+export type StudioDeploymentTargetDescriptor = { readonly kind: string; readonly version: string; readonly actions: readonly string[];
+  readonly inputs: readonly { readonly key: string; readonly label: string; readonly required: boolean; readonly secretReference: boolean }[] };
+
 export * from "./httpClient.js";
 export * from "./mockStudioApi.js";
+
+/** Neutral declarative HTTP workload; URLs and credentials are bound on the worker, never in browser-authored cases. */
+export interface FunctionalTestSuite {
+  readonly version: 1; readonly name: string; readonly cases: readonly FunctionalTestCase[];
+}
+/** A bounded sequential request with typed response assertions; unauthenticated cases deliberately assert denial. */
+export interface FunctionalTestCase {
+  readonly name: string; readonly service: string; readonly method: string; readonly path: string;
+  readonly body?: string | null; readonly timeoutSeconds: number; readonly unauthenticated: boolean;
+  readonly assertions: readonly { readonly kind: "STATUS" | "HEADER" | "JSON"; readonly selector?: string | null; readonly expected: string }[];
+}
+/** Worker discovery exposes only authorized aliases and runner version, with an honest unavailable reason. */
+export interface FunctionalTestCapabilities {
+  readonly available: boolean; readonly message: string; readonly version: string; readonly services: readonly string[];
+}

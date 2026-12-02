@@ -1,0 +1,48 @@
+# Platform-owned cluster credentials stay on the dedicated executor. Studio selects a worker ID only.
+services:
+  unfurl-fabric:
+    environment:
+      UNFURL_STUDIO_DEPLOYMENT_WORKERS: >-
+        [{"id":"local-docker","endpoint":"http://unfurl-deployment-worker:7880","tokenFile":"/opt/unfurl/worker/credentials/dispatch.token","trustedNetwork":true,"kinds":["local-compose"]},{"id":"local-kubernetes","endpoint":"http://unfurl-kubernetes-worker:7881","tokenFile":"/opt/unfurl/worker/credentials/kubernetes-dispatch.token","trustedNetwork":true,"kinds":["k8s"]}]
+  unfurl-kubernetes-worker:
+    image: ${UNFURL_KUBERNETES_WORKER_IMAGE:-unfurl-kubernetes-worker:local}
+    depends_on:
+      unfurl-worker-init:
+        condition: service_completed_successfully
+    environment:
+      JAVA_OPTS: ""
+      UNFURL_WORKER_BIND: 0.0.0.0
+      UNFURL_WORKER_PORT: "7881"
+      UNFURL_WORKER_STATE_ROOT: /opt/unfurl/fabric/state
+      UNFURL_WORKER_CREDENTIAL_ROOT: /opt/unfurl/worker/credentials
+      UNFURL_WORKER_TOKEN_FILE: /opt/unfurl/worker/credentials/kubernetes-dispatch.token
+      UNFURL_WORKER_TENANTS: ${UNFURL_KUBERNETES_WORKER_TENANTS:?Install explicit Kubernetes worker tenant scopes}
+      UNFURL_WORKER_K8S_SCOPES: ${UNFURL_KUBERNETES_WORKER_SCOPES:?Install explicit Kubernetes namespace scopes}
+      UNFURL_WORKER_KINDS: k8s
+      UNFURL_WORKER_DELIVERY: native
+    volumes:
+      - type: volume
+        source: unfurl-fabric-state
+        target: /opt/unfurl/fabric/state/studio-deployments
+        volume:
+          subpath: studio-deployments
+      - unfurl-worker-credentials:/opt/unfurl/worker/credentials
+      - type: bind
+        source: ${UNFURL_KUBERNETES_CREDENTIAL_DIRECTORY:?Install platform Kubernetes credentials}
+        target: /opt/unfurl/worker/credentials/kubernetes
+        read_only: true
+    healthcheck:
+      test: [CMD, java, -cp, /app/unfurl-fabric-studio-server.jar, com.unfurl.fabric.deploy.DeploymentWorkerMain, --check]
+      interval: 10s
+      timeout: 15s
+      start_period: 15s
+      retries: 5
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - unfurl-worker-control
+      - unfurl-kubernetes-execution
+networks:
+  unfurl-kubernetes-execution:
+    external: true
+    name: ${UNFURL_KUBERNETES_EXECUTION_NETWORK:?Choose the execution network}

@@ -1,3 +1,8 @@
+import { PublishedAssemblyPicker } from "./PublishedAssemblyPicker.js";
+import { SigningKeyCard } from "./SigningKeyCard.js";
+import { DeploymentSecretCard } from "./DeploymentSecretCard.js";
+import { FunctionalTestCard } from "./FunctionalTestCard.js";
+import { DeploymentExecutionCard } from "./DeploymentExecutionCard.js";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
   DEFAULT_STUDIO_ASSEMBLY_ID,
@@ -61,7 +66,7 @@ import {
 import { DRAFT_REOPEN_FAILED, PROJECTION_UNAVAILABLE, viewDefinition, viewMenu } from "./views.js";
 import { CompileRecordsSection } from "./compileRecords.js";
 import { EmitPlanSection, EnvironmentSection } from "./environmentEditor.js";
-import { currentResponse, currentView, isCurrent, staleMessage, type WorkbenchData } from "./workbenchData.js";
+import { currentResponse, currentView, currentEmitPlan, isCurrent, staleMessage, type WorkbenchData } from "./workbenchData.js";
 
 export type WorkbenchProps = {
   readonly client: WorkbenchClient;
@@ -210,7 +215,7 @@ function ScopedWorkbench({ client, tenantId, assemblyId, initialBaseCatalogHash,
         </section>
       )}
       <div className="workbench-grid">
-        <Palette composition={composition} tenantId={tenantId} assemblyId={assemblyId} onScopeChange={onScopeChange}
+        <Palette client={client} composition={composition} tenantId={tenantId} assemblyId={assemblyId} onScopeChange={onScopeChange}
           active={viewState.view === "FLOW"} />
         <main className="workbench-stage" aria-label="Composition workbench">
           {composition.syncError && <p role="status">{composition.syncError}</p>}
@@ -242,7 +247,7 @@ function ScopedWorkbench({ client, tenantId, assemblyId, initialBaseCatalogHash,
           selection={selection} onSelect={select} extractedPartId={extractedPartId}
           onTakeOut={() => setExtractedPartId(current => current === selection.id ? undefined : selection.id)} />
       </div>
-      {panel === "compile" && <CompilePanel composition={composition} onClose={() => setPanel(undefined)}
+      {panel === "compile" && <CompilePanel composition={composition} client={client} tenantId={tenantId} onClose={() => setPanel(undefined)}
         onSnapshotLayout={layout => restore(viewStateFromLayout(layout))} />}
       {panel === "history" && (
         <section className="workbench-panel" aria-label="History panel">
@@ -355,8 +360,8 @@ function Subbar({ viewState, dispatch, menu, model, data }: {
 }
 
 /** Palette (LLD §5.1): live catalog browsing, search wired to it, the catalog version and the workspace scope. */
-function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
-  readonly composition: WorkbenchComposition; readonly tenantId: string; readonly assemblyId: string;
+function Palette({ client, composition, tenantId, assemblyId, onScopeChange, active }: {
+  readonly client: WorkbenchClient; readonly composition: WorkbenchComposition; readonly tenantId: string; readonly assemblyId: string;
   readonly onScopeChange: (tenant: string, assembly: string) => void; readonly active: boolean;
 }) {
   const [query, setQuery] = useState("");
@@ -375,6 +380,8 @@ function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
   const listedIds = entries.map(entry => entry.catalogEntryId);
   const toAddAll = componentsToAdd(listedIds, inventory);
   const toAddSelected = componentsToAdd(listedIds.filter(entryId => checked.has(entryId)), inventory);
+  const toRemoveSelected = listedIds.filter(entryId => checked.has(entryId)
+    && inventory.some(component => component.catalogEntryId === entryId));
   const addDisabled = !active || !ready || composition.busy;
   const addMany = (entryIds: readonly string[]) => {
     setChecked(new Set());
@@ -382,6 +389,7 @@ function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
   };
   return (
     <aside className="workbench-palette" aria-label="Catalog palette">
+      <PublishedAssemblyPicker client={client} tenantId={tenantId} assemblyId={assemblyId} onOpen={onScopeChange} />
       <div className="panel-title"><span>Catalog</span><small>{catalog.entries.length} entries</small></div>
       <label>Search<input aria-label="Search catalog" value={query} onChange={event => setQuery(event.target.value)} placeholder="Name or catalog id" /></label>
       <label>Tenant<input value={tenantDraft} onChange={event => setTenantDraft(event.target.value)} /></label>
@@ -406,6 +414,12 @@ function Palette({ composition, tenantId, assemblyId, onScopeChange, active }: {
           </button>
           <button type="button" className="secondary" disabled={addDisabled || toAddAll.length === 0} onClick={() => addMany(toAddAll)}>
             Add all ({toAddAll.length})
+          </button>
+          <button type="button" className="secondary" disabled={addDisabled || toRemoveSelected.length === 0} onClick={() => {
+            setChecked(new Set());
+            void composition.commands.removeMany(toRemoveSelected);
+          }}>
+            Remove selected ({toRemoveSelected.length})
           </button>
         </div>
       )}
@@ -700,6 +714,17 @@ function TopologySections({ composition, ready }: { readonly composition: Workbe
     <>
       <EnvironmentSection composition={composition} />
       <EmitPlanSection data={data} />
+      {data.environment && <DeploymentExecutionCard
+        key={`${composition.tenantId}/${composition.assemblyId}/${data.environment}/${currentEmitPlan(data)?.provenance?.contractHash}/${currentEmitPlan(data)?.environmentSha256}`}
+        client={composition.secretClient} tenantId={composition.tenantId} assemblyId={composition.assemblyId}
+        environment={data.environment} environmentHash={data.environments?.find(item => item.name === data.environment)?.contentSha256}
+        plan={currentEmitPlan(data)} policy={data.deploymentPolicy} />}
+      {data.environment && <FunctionalTestCard key={`tests/${composition.tenantId}/${data.environment}`}
+        client={composition.secretClient} tenantId={composition.tenantId} environment={data.environment}
+        environmentHash={data.environments?.find(item => item.name === data.environment)?.contentSha256} />}
+      {data.environment && currentEmitPlan(data)?.available && <DeploymentSecretCard client={composition.secretClient}
+        tenantId={composition.tenantId} environment={data.environment} requests={currentEmitPlan(data)!.requiredSecrets}
+        targetKind={currentEmitPlan(data)!.targetKind ?? ""} />}
       <section className="inspector-card" aria-label="Deployment target">
         <h2>Deployment Target</h2>
         <dl>
@@ -755,8 +780,10 @@ function TopologySections({ composition, ready }: { readonly composition: Workbe
  * Compile panel (LLD §5.3): signing request, compile, and the result while it is current. Signing, the decision audit and
  * the contract artifacts live here; an out-of-date compile says so and shows no stale values (§4.3 rule 6).
  */
-function CompilePanel({ composition, onClose, onSnapshotLayout }: {
+function CompilePanel({ composition, client, tenantId, onClose, onSnapshotLayout }: {
   readonly composition: WorkbenchComposition;
+  readonly client: Pick<StudioFabricClient, "getSigningKey" | "generateSigningKey" | "trustSigningKey">;
+  readonly tenantId: string;
   readonly onClose: () => void;
   /** Restores the layout a loaded snapshot carries (§6), so its view state is shown and then saved. */
   readonly onSnapshotLayout: (layout: StudioLayoutState) => void;
@@ -773,10 +800,12 @@ function CompilePanel({ composition, onClose, onSnapshotLayout }: {
   return (
     <section className="workbench-panel" aria-label="Compile panel">
       <div className="panel-title"><strong>Compile & Sign</strong><button type="button" className="secondary" onClick={onClose}>Close</button></div>
+      <SigningKeyCard client={client} tenantId={tenantId} />
       <label className="studio-checkbox">
         <input type="checkbox" checked={composition.sign} onChange={event => composition.setSign(event.target.checked)} />Request signed compile
       </label>
       <button type="button" className="primary-cta" disabled={!ready || composition.busy} onClick={() => void composition.commands.compile()}>Compile & Validate</button>
+      {composition.state?.status === "READY" && composition.state.lastError && <p role="alert" className="studio-error">Compile failed: {friendlyStudioError(composition.state.lastError)}</p>}
       {!ready && <p className="live-data-notice">Start a draft to compile.</p>}
       {compile && !current && <p className="absent-reason">{staleMessage("the compiled contract", compile, data, "Compile again.")}</p>}
       {current?.status === "INVALID" && <p className="studio-error">{current.reason}: {current.details}</p>}

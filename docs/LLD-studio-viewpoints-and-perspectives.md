@@ -300,6 +300,13 @@ domain overlay (§4.4).
    - A compile-derived answer (the compile result, the contract diff, the verification) is also pinned to the compile
      record it is about, by that record's contract hash. Every compile is a new record, so a recompile, at the same
      revision too, signed or not, by this operator or arriving through polling, makes the earlier answers out of date.
+     Deployment resolution requests carry the active session's tenantId, assemblyId and sessionId explicitly; the
+     HTTP client's default scope must not redirect a draft operation to another assembly.
+     Starting a compile clears the previous compile result immediately, including when the draft revision is unchanged.
+     A failed signed compile shows its error instead of presenting the prior unsigned compile as that attempt's result.
+     Visual and assisted session resolution omit the optional candidateId filter: Fabric reconstructs the complete
+     candidate from the session inventory. A session's currentCandidateId can identify an edited catalog entry and
+     must not be treated as the reconstructed matcher's candidate identity.
      Polling never takes a record away: a session snapshot with fewer compile records than the one held is older and
      is ignored. The deployment resolution comes from no compile and is not bound to a record.
    - A view answer (`views/*`) is pinned to what the answer itself describes, never to what was asked: its tenant,
@@ -519,6 +526,10 @@ and the assembly. Those are frames, not components.
 Flow & Composition's palette adds components one at a time, or several at once:
 - **Checkboxes.** Each catalog row has a checkbox.
 - **Add selected (n)** adds the checked entries.
+- **Remove selected (n)** removes checked entries already in the draft, in palette order. Each removal is a
+  `REMOVE_COMPONENT` intent at the latest accepted revision. A refusal or transport failure stops the run, retains
+  completed removals, and reports the count and reason. The action has the same availability as adding; checks clear
+  when invoked. Catalog entries themselves remain available.
 - **Add all (n)** adds every entry the palette lists, which is the whole catalog unless a search narrows it.
 - **Counts.** Both counts are of entries not yet in the draft. An entry already in the draft's inventory is skipped, so
   neither action adds a component twice.
@@ -745,3 +756,53 @@ The redesign removes current behaviour that breaks engineering rule 2:
   - Residency.
 - **Later: after the performance-verification design.**
   - Test-deployment telemetry and bottleneck evidence.
+
+## Open published assembly as an editable draft
+The palette offers a tenant-approved published-release selector, a new destination assembly id and Create editable draft. It calls Fabric's verified fork route and changes workspace scope only after success. Show origin URI/version and the requirement to compile/sign again. Errors remain visible; no runtime agent/workflow configuration is imported. Existing add/remove operations extend the restored component inventory.
+
+## 2D assembly grouping
+
+The graph 2D renderer packs each visible assembly parent and its visible descendants into a dotted rectangular group,
+with the parent's name in a header above its cards. Nested assemblies have nested boxes. Groups derive exclusively
+from the active model's parentId/CONTAINS relationships, never from names or inferred release provenance. Sibling
+groups do not overlap, and every node and edge remains selectable/present exactly once. Group borders are decorative
+and introduce no model elements or intents. Flat models retain the existing grid. Missing parents remain ungrouped;
+cycle protection prevents malformed relationships from duplicating nodes. The ownership-matrix view retains its
+matrix representation.
+
+Published-release reads validate that a listing is an array of complete release metadata before updating picker state.
+Malformed responses are a visible error, never a render exception. Fixture mode explicitly supports empty release
+listings, empty origin reads and configured fork fixtures; it never claims to verify real release signatures. Browser
+runtime checks provide these route shapes and assert that malformed responses leave the rest of Studio usable.
+# Signing setup in Compile & Sign
+
+Deployment secrets are set beside Emit Plan's Secret requests. Each local Compose request has a password input,
+Save value and Remove value actions, and configured/missing status from Fabric. Values are never read back, rendered,
+persisted in browser storage, or put in environment forms/snapshots. Revision conflicts require refresh; unsupported
+target stores stay operator-owned. Saving provisions only; it does not deploy. The Fabric apply CLI consumes the
+saved values with explicit Studio tenant/environment flags. Existing encryption keys are supplied, not regenerated.
+
+The compile panel includes a tenant-scoped Signing key card backed by Fabric's signing-key API. It shows whether a key
+is configured, its source and fingerprint, and a public-key download. Generate signing key creates a durable key on
+Fabric; private material never crosses the browser boundary. A separate Trust this public key action sends the displayed
+fingerprint for explicit approval. Operator-managed identities/trust are not editable here. Errors remain visible and
+scope changes discard old status/actions. Generating or trusting never silently compiles: the operator then requests
+a signed compile explicitly. Fixture mode reports signing provisioning as unavailable rather than simulating real keys.
+
+## CLI/Studio deployment sequence (D-SEQ)
+
+Follow `../../unfurl-deployment/docs/LLD-deployment-lifecycle.md`, D-SEQ. Studio exposes tenant-scoped runtime ZIP upload and hash-pinned environment input references plus typed per-service runtime settings. Compose packages read-only inputs inside the manifest tree, validates images/configuration and waits for startup. Apply and observed health remain separate. Existing signed identity enforcement and secret ports are unchanged. No CLI shell invocation or arbitrary executable adapter is accepted.
+
+## Kubernetes lifecycle D-K8S
+
+Follow the D-K8S contract in `../../unfurl-deployment/docs/LLD-deployment-lifecycle.md`: retained target/digest, source-pinned asynchronous actions, stable ownership and optimistic resource preconditions. UI offers validate, live inspect, stop, resume and owned-resource removal only when advertised. Kubernetes manifest/apply providers own concrete operations; Fabric and core remain protocol neutral.
+
+
+## Functional tests D-FT
+
+Follow `../../unfurl-deployment/docs/LLD-deployment-lifecycle.md`, D-FT. Studio offers a scoped
+HTTP-suite editor/import, explicit Run acknowledgment, cancellation and durable per-case results.
+Fabric pins suite/source identities and reuses worker authorization and deployment serialization.
+The worker resolves platform service aliases and credentials, observes deployment drift and runs
+bounded HTTP assertions behind the neutral FunctionalTestRunner port. No health-check substitution,
+raw response disclosure, arbitrary executable upload or automatic replay is allowed.

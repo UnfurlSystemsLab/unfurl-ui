@@ -669,6 +669,7 @@ th, td {
 
 .catalog-row {
   display: flex;
+  box-sizing: border-box;
   width: 100%;
   gap: 8px;
   align-items: center;
@@ -2246,7 +2247,8 @@ body,
 /* One pixel space for lines and boxes (LLD §5.7 rule 1): the canvas is the layout's size and the stage scrolls it. */
 /* Adding several catalog components (Studio LLD 5.8): a checkbox per row and the two multi-add actions. */
 .catalog-multi-add { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0; }
-.catalog-row-check { flex: none; margin: 0 6px 0 0; }
+/* Keep palette checkboxes compact instead of inheriting the full-width text-input layout. */
+.catalog-row-check { flex: 0 0 16px; width: 16px; height: 16px; padding: 0; margin: 0 6px 0 0; }
 .workbench-2d { position: relative; min-height: 320px; max-height: 70vh; overflow: auto; }
 .workbench-2d-canvas { position: relative; }
 .workbench-2d svg { position: absolute; left: 0; top: 0; overflow: visible; }
@@ -2288,3 +2290,13 @@ body,
 .guided-fix.warning { border-left-color: #d97706; }
 .guided-fix.error { border-left-color: #dc2626; }
 .workbench-assistant { margin-top: 12px; }
+
+/* Published source remains inspectable without widening the palette. */
+.published-assemblies pre { max-width: 100%; overflow: auto; white-space: pre; }
+.published-assemblies { overflow-wrap: anywhere; }
+
+/* Decorative assembly boundaries sit behind the ordinary 2D cards and edge hit targets. */
+.workbench-assembly-group { position: absolute; box-sizing: border-box; border: 2px dotted #8294af;
+  border-radius: 12px; pointer-events: none; }
+.workbench-assembly-group > span { position: absolute; top: 8px; left: 16px; right: 16px;
+  color: #334155; font-weight: 700; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

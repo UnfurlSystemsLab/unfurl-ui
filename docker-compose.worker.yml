@@ -1,0 +1,65 @@
+# Explicit opt-in execution host. Studio receives only an authenticated control connection and read-only token file.
+services:
+  unfurl-fabric:
+    environment:
+      UNFURL_STUDIO_DEPLOYMENT_WORKERS: >-
+        [{"id":"local-docker","endpoint":"http://unfurl-deployment-worker:7880","tokenFile":"/opt/unfurl/worker/credentials/dispatch.token","trustedNetwork":true,"kinds":["local-compose"]}]
+    volumes:
+      - unfurl-worker-credentials:/opt/unfurl/worker/credentials:ro
+    networks:
+      - unfurl-worker-control
+
+  unfurl-worker-init:
+    image: ${UNFURL_WORKER_IMAGE:-unfurl-deployment-worker:local}
+    entrypoint: ["sh", "-c", "mkdir -p /opt/unfurl/fabric/state/studio-deployments && chmod 700 /opt/unfurl/fabric/state/studio-deployments"]
+    volumes:
+      - unfurl-fabric-state:/opt/unfurl/fabric/state
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  unfurl-deployment-worker:
+    image: ${UNFURL_WORKER_IMAGE:-unfurl-deployment-worker:local}
+    depends_on:
+      unfurl-worker-init:
+        condition: service_completed_successfully
+    environment:
+      JAVA_OPTS: ""
+      UNFURL_WORKER_BIND: "0.0.0.0"
+      UNFURL_WORKER_PORT: "7880"
+      UNFURL_WORKER_STATE_ROOT: /opt/unfurl/fabric/state
+      UNFURL_WORKER_CREDENTIAL_ROOT: /opt/unfurl/worker/credentials
+      UNFURL_WORKER_TOKEN_FILE: /opt/unfurl/worker/credentials/dispatch.token
+      UNFURL_WORKER_TENANTS: ${UNFURL_WORKER_TENANTS:?Set an explicit worker tenant allowlist}
+      UNFURL_WORKER_KINDS: local-compose
+      UNFURL_WORKER_DELIVERY: named-volume
+      UNFURL_WORKER_VOLUME: ${UNFURL_WORKER_VOLUME:?Set the existing Studio state volume name}
+    volumes:
+      - type: volume
+        source: unfurl-fabric-state
+        target: /opt/unfurl/fabric/state/studio-deployments
+        volume:
+          subpath: studio-deployments
+      - unfurl-worker-credentials:/opt/unfurl/worker/credentials
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${UNFURL_DOCKER_GID:-0}"
+    healthcheck:
+      test: ["CMD", "java", "-cp", "/app/unfurl-fabric-studio-server.jar", "com.unfurl.fabric.deploy.DeploymentWorkerMain", "--check"]
+      interval: 10s
+      timeout: 25s
+      start_period: 15s
+      retries: 5
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      - unfurl-worker-control
+
+networks:
+  unfurl-worker-control:
+    internal: true
+
+volumes:
+  unfurl-fabric-state:
+    name: ${UNFURL_WORKER_VOLUME:?Set the existing Studio state volume name}
+  unfurl-worker-credentials:

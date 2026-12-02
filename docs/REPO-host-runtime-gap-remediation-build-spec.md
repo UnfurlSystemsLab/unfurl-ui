@@ -42,3 +42,13 @@ Historical intent and revision artifact APIs remain Fabric-owned prerequisites.
 The live routes expose their absence explicitly; supplied authoritative history/diff
 view models can be rendered without sample data. Interactive undo/redo in the fixture
 preview is labeled as local-only and never represented as a server-side mutation.
+
+
+## Functional tests D-FT
+
+Follow `../../unfurl-deployment/docs/LLD-deployment-lifecycle.md`, D-FT. Studio offers a scoped
+HTTP-suite editor/import, explicit Run acknowledgment, cancellation and durable per-case results.
+Fabric pins suite/source identities and reuses worker authorization and deployment serialization.
+The worker resolves platform service aliases and credentials, observes deployment drift and runs
+bounded HTTP assertions behind the neutral FunctionalTestRunner port. No health-check substitution,
+raw response disclosure, arbitrary executable upload or automatic replay is allowed.

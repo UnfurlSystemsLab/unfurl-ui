@@ -16,7 +16,7 @@ try {
     await new Promise(done => setTimeout(done, 100));
   }
   assert.ok(ready, "Test server did not start");
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true, args: ["--disable-gpu", "--disable-software-rasterizer"] });
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -29,9 +29,13 @@ try {
   });
   // Fabric's list answers are arrays: the tenant's files and its deployment environments (P2d), none here. Each
   // tenant's assembly list names no open draft (LLD-fabric-studio-api, The open draft).
+  let malformedReleases = false;
   await page.route("**/studio/**", route => {
     const url = new URL(route.request().url());
-    if (/\/files|\/deployment-environments/.test(url.pathname)) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith("/signing-key")) return route.fulfill({ json: { configured: false, source: "NONE", fingerprint: "", publicKeyPem: "", trusted: false } });
+    if (url.pathname.endsWith("/published-assemblies") && malformedReleases) return route.fulfill({ json: { nodes: [], edges: [] } });
+    if (/\/files|\/deployment-environments|\/published-assemblies/.test(url.pathname)) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith("/fork-release")) return route.fulfill({ json: {} });
     if (url.pathname.endsWith("/assemblies")) return route.fulfill({ json: { tenantId: url.pathname.split("/")[3], assemblies: [] } });
     if (url.pathname.includes("/catalog")) return route.fulfill({ json: { catalogHash: "hash", entries: [] } });
     return route.fulfill({ json: { nodes: [], edges: [], warnings: [] } });
@@ -75,7 +79,18 @@ try {
   }
   await page.goto(`${base}/components/fabric-studio/intents?tenantId=tenant-a&assemblyId=assembly-one`);
   await page.getByText("Start or open a draft to see its validated intent history.", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Compile & Sign", exact: true }).click();
+  await page.getByRole("button", { name: "Generate signing key", exact: true }).waitFor();
+  assert.ok(await page.getByRole("region", { name: "Signing key", exact: true }).isVisible());
   assert.deepEqual(errors, []);
+
+  // A malformed listing stays inside the picker error card and never unmounts the Studio workspace.
+  malformedReleases = true;
+  await page.goto(`${base}/components/fabric-studio/workspace?tenantId=tenant-a&assemblyId=assembly-one`);
+  await page.getByText("Published assemblies response must be a list", { exact: false }).waitFor();
+  assert.ok(await page.getByLabel("Tenant", { exact: true }).isVisible());
+  assert.deepEqual(errors, []);
+  malformedReleases = false;
 
   // Regression (Studio LLD §4.3 rule 6, §6): loading an assembly snapshot replaces the open session. A compile of the
   // previous session must not survive, even at the same revision, and the snapshot's layout must be shown and saved.
@@ -119,6 +134,15 @@ try {
   assert.doesNotMatch(await snapshotPage.locator(".workbench-stage-empty").innerText(), /could not be loaded/);
   await snapshotPage.getByRole("button", { name: "Compile & Validate" }).click();
   await snapshotPage.getByText("7 of session studio-session-123", { exact: true }).waitFor();
+  // A signed retry at the same revision must clear the old unsigned result even when the request fails.
+  await snapshotPage.getByLabel("Request signed compile", { exact: true }).check();
+  failCompile = true;
+  await snapshotPage.getByRole("button", { name: "Compile & Validate" }).click();
+  await snapshotPage.getByRole("alert").filter({ hasText: "Compile failed:" }).waitFor();
+  assert.equal(await snapshotPage.getByText("7 of session studio-session-123", { exact: true }).count(), 0);
+  failCompile = false;
+  await snapshotPage.getByRole("button", { name: "Compile & Validate" }).click();
+  await snapshotPage.getByText("7 of session studio-session-123", { exact: true }).waitFor();
   // Regression (§4.3 rule 6): after a policy change, a failed compile must not re-pin the earlier result to the new policy.
   await snapshotPage.getByRole("tab", { name: "Substrate & Topology" }).click();
   await snapshotPage.getByRole("button", { name: "Remote microservice", exact: true }).click();
@@ -128,7 +152,7 @@ try {
   await snapshotPage.getByText("FABRIC_REQUEST_FAILED", { exact: true }).waitFor();
   assert.equal(await snapshotPage.getByText("7 of session studio-session-123", { exact: true }).count(), 0,
     "a failed compile does not make the earlier result current");
-  assert.ok(await snapshotPage.getByText("Out of date: the compiled contract", { exact: false }).count() > 0);
+  assert.ok(await snapshotPage.getByRole("alert").filter({ hasText: "Compile failed:" }).count() > 0);
   assert.equal(await snapshotPage.getByText("COMPILE_READY", { exact: true }).count(), 0, "no compile card from an out-of-date result");
   failCompile = false;
   await snapshotPage.getByRole("button", { name: "Compile & Validate" }).click();
@@ -323,7 +347,78 @@ try {
   await hosted.waitForFunction(() => document.body.innerText.includes("catalog loaded") || document.querySelector(".studio-page"));
   await new Promise(done => setTimeout(done, 300));
   assert.ok(tokens.length > 0); assert.ok(tokens.every(token => token === "Bearer test-only-token"));
-  console.log("Browser gate passed: isolated per-tenant inventory copies, Studio's three entries, retired-route redirects, view reasons, failed-refresh projection freshness, failed-compile freshness, snapshot replacement (with and without a session), open-draft reopening on load and refresh, adding selected and all components, 2D fact-line layout, independent lifecycle mount/unmount, host theme and bearer authentication.");
+  // Explicit browser fixture: a real secret request renders a write-only password field, not a plaintext read-back.
+  const { studioApiExampleCompileRecord } = await import(pathToFileURL(resolve("packages/fabric-validation-client/dist/index.js")).href);
+  const secretRecord = { ...studioApiExampleCompileRecord, revision: studioApiExampleSession.sceneRevision };
+  const secretSession = { ...studioApiExampleSession, compileRecords: [secretRecord] };
+  const localEnvironment = { name: "local", revision: 1, updatedAt: secretRecord.compiledAt, contentSha256: "c".repeat(64),
+    target: { kind: "local-compose", environment: "local", options: {}, credentialRefs: [] },
+    bindings: { serviceBaseUrls: {}, componentConfig: [], disabledBindings: [] } };
+  const secretName = "UNFURL_FOUNDRY_CREDENTIAL_KEY";
+  const secretFetch = createMockStudioApiFetch({ session: secretSession, openDraftSessionId: secretSession.sessionId,
+    environments: [localEnvironment], emitPlanResponses: { local: {
+      tenantId: secretSession.tenantId, assemblyId: secretSession.assemblyId, sessionId: secretSession.sessionId,
+      revision: secretSession.sceneRevision, environment: "local", environmentRevision: 1, environmentSha256: localEnvironment.contentSha256,
+      provenance: { sourceRevision: secretRecord.revision, contractHash: secretRecord.contractHash, compiledAt: secretRecord.compiledAt },
+      available: true, targetKind: "local-compose", artifacts: [], runtimeBindings: [], diagnosticArtifacts: [],
+      requiredSecrets: [{ name: secretName, boundComponentId: "foundry", targetStoreHint: "local-compose-env" }]
+    } } });
+  const secretPage = await browser.newPage();
+  const secretPageErrors = [];
+  secretPage.on("pageerror", error => secretPageErrors.push(error.message));
+  let secretStatus = { revision: "", configuredNames: [] };
+  let secretWriteValidated = false;
+  let deploymentOperation;
+  await secretPage.route("**/studio/**", async route => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.endsWith("/functional-test-capabilities")) return route.fulfill({ json: {
+      available: false, message: "No functional test bindings in this browser fixture", version: "http-functional/1", services: []
+    } });
+    if (pathname.endsWith("/deployment-environments/local/capabilities")) return route.fulfill({ json: {
+      descriptor: { kind: "local-compose", actions: ["APPLY"] }, availability: { available: true, message: "Test execution host available" }
+    } });
+    if (pathname.endsWith("/deployment-environments/local/deployments")) return route.fulfill({ json: deploymentOperation ? [deploymentOperation] : [] });
+    if (pathname.endsWith(`/sessions/${secretSession.sessionId}/deployments`) && request.method() === "POST") {
+      const body = JSON.parse(request.postData() ?? "{}");
+      assert.equal(body.contractHash, secretRecord.contractHash);
+      assert.equal(body.environmentHash, localEnvironment.contentSha256);
+      assert.equal(body.environment, "local");
+      deploymentOperation = { id: body.operationId, environment: "local", contractHash: body.contractHash, environmentHash: body.environmentHash,
+        status: "SUCCEEDED", message: "Apply completed; application health has not been verified", updatedAt: new Date().toISOString() };
+      return route.fulfill({ status: 202, json: deploymentOperation });
+    }
+    if (/\/deployment-environments\/local\/secrets(?:\/[^/]+)?$/.test(new URL(request.url()).pathname)) {
+      if (request.method() === "PUT") {
+        const body = JSON.parse(request.postData() ?? "{}");
+        secretWriteValidated = body.value === "synthetic-browser-secret" && body.expectedRevision === "";
+        secretStatus = { revision: "saved", configuredNames: [secretName] };
+      } else if (request.method() === "DELETE") secretStatus = { revision: "removed", configuredNames: [] };
+      return route.fulfill({ json: secretStatus });
+    }
+    const response = await secretFetch(request.url(), { method: request.method(), body: request.postData() ?? undefined });
+    return route.fulfill({ status: response.status, json: await response.json() });
+  });
+  await secretPage.goto(`${base}/components/fabric-studio/workspace?tenantId=tenant-local&assemblyId=assembly-demo&view=topology`);
+  await secretPage.getByRole("tab", { name: "Substrate & Topology", exact: true }).click();
+  await secretPage.getByRole("region", { name: "Deployment environment", exact: true }).getByRole("combobox").selectOption("local");
+  const secretInput = secretPage.getByLabel(`Value for ${secretName}`, { exact: true });
+  await secretInput.waitFor();
+  assert.equal(await secretInput.getAttribute("type"), "password");
+  await secretInput.fill("synthetic-browser-secret");
+  await secretPage.getByRole("button", { name: "Save value", exact: true }).click();
+  await secretPage.getByText("Configured — value hidden", { exact: true }).waitFor();
+  assert.equal(secretWriteValidated, true);
+  assert.equal(await secretInput.inputValue(), "");
+  assert.doesNotMatch(await secretPage.locator("body").innerText(), /synthetic-browser-secret/);
+  assert.equal(await secretPage.evaluate(() => Object.values(localStorage).some(value => value.includes("synthetic-browser-secret"))), false);
+  await secretPage.getByRole("button", { name: "Deploy to environment", exact: true }).click();
+  await secretPage.getByText("APPLY SUCCEEDED", { exact: true }).waitFor();
+  assert.ok(deploymentOperation);
+  await secretPage.getByRole("button", { name: "Remove value", exact: true }).click();
+  await secretPage.getByText("Not configured", { exact: true }).waitFor();
+  assert.deepEqual(secretPageErrors, []);
+  console.log("Browser gate passed: scoped inventory, views and compile freshness, snapshots, draft reopening, palette actions, layout, host authentication, write-only secrets, and revision-pinned UI deployment submission/status.");
 } finally {
   await browser?.close(); server.kill();
 }

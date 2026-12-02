@@ -171,7 +171,14 @@ describe("2D renderer layout (§5.7 rule 1)", () => {
       ...Array.from({ length: 6 }, (_, i) => node(`extra${i}`, "CHILD", "assembly", `uploaded:extra${i}.jar`))] }, DATA);
     const tops = [...new Set([...twoDLayout(many).boxes.values()].map(box => box.top))].sort((a, b) => a - b);
     assert.ok(tops.length > 1, "the fixture spans more than one row");
-    for (let i = 1; i < tops.length; i++) assert.ok(tops[i]! - tops[i - 1]! >= NODE_BOX_HEIGHT, "a row starts below the boxes above");
+    // Nested assembly groups may have independent row origins; compare rectangles rather than global row offsets.
+    const boxes = [...twoDLayout(many).boxes.values()];
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const first = boxes[i]!; const second = boxes[j]!;
+      assert.ok(first.left + NODE_BOX_WIDTH <= second.left || second.left + NODE_BOX_WIDTH <= first.left
+        || first.top + NODE_BOX_HEIGHT <= second.top || second.top + NODE_BOX_HEIGHT <= first.top,
+        "component rectangles never overlap within or across groups");
+    }
   });
 
   it("never lets two boxes in a row overlap", () => {

@@ -1,5 +1,41 @@
 # unfurl-ui
 
+Studio's Substrate & Topology inspector includes **Deploy to environment** beside the current emit
+plan. It selects the installed execution adapter using the saved environment's target kind; users
+do not add deployment machinery to the application catalog. The button is available only when
+the selected execution host reports prerequisites available. Embedded execution in a containerized
+Fabric without Docker or kubectl access reports unavailable; saving an environment does not install tools.
+Deployment history is polled and retained by Fabric. Successful apply does not establish workload
+health. Kubernetes execution requires explicit `context` (or endpoint) and `namespace` target
+options. Authenticated shared-workspace workers can execute outside the Studio container.
+Arbitrary remote file delivery, health/log views, stop/remove/rollback and performance tests remain
+subsequent lifecycle phases in `unfurl-deployment/docs/design.md`.
+
+For the existing local Docker Studio stack, build the current Fabric package and
+`unfurl-fabric-studio:local` image, then enable the dedicated worker:
+
+```powershell
+.\scripts\Start-DeploymentWorker.ps1 -Tenants tenant-local
+```
+
+This preserves the existing Studio state volume and Java settings, builds `Dockerfile.worker`,
+and waits for authenticated worker readiness. Only the worker gets Docker access; it mounts the
+operation subdirectory and a separate credential volume, without Studio signing keys or encrypted
+secret storage. Its control port is not published. Set `UNFURL_DOCKER_GID` if the daemon socket uses
+a group other than 0. The default opt-in profile supports `local-compose` only; Kubernetes requires
+an operator-configured worker with kubectl and authorized cluster credentials.
+
+Successful installation records non-secret platform settings in `.startup/deployment-worker.json`.
+Normal startup reuses its image tags, named volume, tenant allowlist and Compose override, so a
+restart cannot silently remove worker registration. This file is an explicit platform installation
+record, not application composition metadata. Removing it disables this startup integration.
+
+In **Manage environments**, set **Execution worker ID** to `local-docker`, save, refresh the emit
+plan, provision its requested secrets and use **Deploy to environment**. This starts the selected
+assembly only when you click Deploy; enabling the worker does not start an application. The worker
+uses a separate stable tenant/environment Compose project. `Stop.ps1` stops control-plane containers
+including the worker; deployed assembly resources remain until explicitly managed separately.
+
 Use `unfurl-ui` when you need the browser experience for Unfurl: the host shell,
 Fabric Studio, shared UI contracts, visual scene model, theming, and rendering
 packages. It is the frontend workspace that lets operators inspect, author, and
@@ -352,3 +388,66 @@ development, demos, or screenshots without a live backend:
 $env:VITE_STUDIO_DEMO_FALLBACKS = "true"
 npm run dev:studio
 ```
+
+### Extend a published assembly
+
+The Catalog pane includes **Published assemblies**. Select an operator-approved release, enter a new assembly id,
+then choose **Create editable draft**. Fabric verifies and imports its pinned components and source; add Flow or other
+catalog components, then compile and sign the new composition. Existing published releases are unchanged. Runtime
+agent/workflow configuration is not copied. Operators configure the tenant-scoped release locators and trust keys as
+explained in `../unfurl-fabric/docs/examples/foundry-assemblies/README.md`, "Extend a published flavour in Studio".
+# Deployment secret setup
+
+After an emit preview succeeds, open **Substrate & Topology → Configure deployment secrets** below its secret requests.
+Enter the existing `UNFURL_FOUNDRY_CREDENTIAL_KEY` in its password field and click **Save value**. Status changes to
+**Configured — value hidden**; the value cannot be read back. Remove value explicitly erases that scoped setting.
+Settings are tenant/environment scoped, encrypted in Fabric's state volume, and excluded from snapshots and exports.
+Fixture mode cannot provision secrets. This provisions the next apply; it does not restart an existing service.
+
+UI deployment resolves only the requested scoped secrets on Fabric and hands the worker a private
+operation-local env file, removed after dispatch. The worker never mounts the encrypted secret store.
+For operators using the existing CLI instead, the explicit scope is:
+
+```powershell
+fabric apply --plan <emitted-directory> --target <target.yaml> --studio-tenant tenant-local --studio-environment unfurlfoundryonly --studio-state-path <studio-state.json>
+```
+
+`fabric deploy` accepts the same flags for a single target. Secret flags are supported for local Compose only and
+cannot be combined with `target.options.secretsFile`. The worker passes only manifest-requested values to Compose in
+a protected temporary env file and removes it after apply; a dry-run checks availability without creating that file.
+Back up `studio-deployment-secrets/` beside the state file, including its master key. The supplied Compose state volume
+already covers this directory. Rebuild Fabric and UI after updating; rebuild the deploy-emitter dependency first.
+
+# Signing from Studio
+
+In **Compile & Sign**, use the **Signing key** card to **Generate signing key** on Fabric, then review its public
+fingerprint and choose **Trust this public key** to approve verification and emit. Finally tick **Request signed
+compile** and click **Compile & Validate**. You can download the public key; the private key stays on Fabric.
+Generation is durable and idempotent, scoped to the tenant, and requires a state-backed Fabric server. Keys persist
+under `studio-signing/` beside the state file (inside the existing state volume with the supplied Docker Compose).
+Back up that directory securely. Operator-configured keys take precedence and remain read-only in Studio. If the
+operator has configured a trust directory, they must approve the downloaded public key there. Fixture mode cannot
+provision real keys. Deploying these changes requires rebuilding both Fabric and UI images.
+
+
+### Kubernetes lifecycle in Studio
+
+Kubernetes environments now expose Deploy, Validate, Inspect, Stop, Resume and Remove through the
+installed worker's capabilities. Stop and Remove require confirmation. Actions use the retained signed
+deployment source and do not require a fresh compile. Platform operators install the Kubernetes
+worker, namespace-scoped credentials and reachable execution network first; tenant users select it
+in Manage environments. See [setup and real-cluster evidence](../unfurl-deployment/docs/LLD-deployment-lifecycle.md#verified-kubernetes-setup-and-evidence-2026-12-02).
+Rollback and application-log export are not exposed. Local kind verification does not establish
+managed-cloud, performance or concurrency readiness.
+
+
+### Functional testing from Studio
+
+In **Substrate & Topology**, choose an environment and use **Functional tests** below deployment.
+Select its current successful deployment, add HTTP/API cases with expected status and optional
+JSON-pointer/header assertions, review the request-effects acknowledgment and click **Run functional
+tests**. You can edit/import the declarative JSON suite, inspect per-case results and request cancellation.
+Results are pinned to that deployed contract and workload, separate from health checks. Performance and
+concurrency testing are not implied. Platform operators first bind allowed service routes and test-principal
+references on the execution worker; older deployments need a fresh observed apply.
+See [functional-testing setup](../unfurl-deployment/docs/LLD-deployment-lifecycle.md#d-ft-operator-setup-and-user-sequence).

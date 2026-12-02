@@ -1,8 +1,121 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_STUDIO_REQUEST_TIMEOUT_MS, StudioApiError, createHttpStudioFabricClient, createMockStudioApiFetch, type FetchLike } from "./index.js";
+import { studioApiExampleSession, DEFAULT_STUDIO_REQUEST_TIMEOUT_MS, StudioApiError, createHttpStudioFabricClient, createMockStudioApiFetch, type FetchLike } from "./index.js";
 
 describe("HTTP Studio Fabric client", () => {
+  /** Upload keeps binary bytes in the authenticated body and returns an immutable reference for environment binding. */
+  it("uploads runtime ZIP bytes with tenant scope and bounds empty inputs", async () => {
+    let sent: unknown;
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.test", fetch: async (url, init) => {
+      assert.equal(String(url), "http://fabric.test/studio/tenants/tenant/deployment-runtime-inputs");
+      assert.equal(new Headers(init?.headers).get("X-Unfurl-Tenant"), "tenant");
+      sent = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ reference: "sha256:" + "a".repeat(64) }));
+    } });
+    assert.equal((await client.uploadDeploymentRuntimeInput!({ tenantId: "tenant", archive: new Blob(["zip-bytes"]) })).reference, "sha256:" + "a".repeat(64));
+    assert.deepEqual(sent, { archiveBase64: btoa("zip-bytes") });
+    await assert.rejects(client.uploadDeploymentRuntimeInput!({ tenantId: "tenant", archive: new Blob([]) }), /1..16 MiB/);
+  });
+
+  it("sends deployment commands with exact scope, policy and idempotency identity", async () => {
+    const calls: { url: string; body: unknown }[] = [];
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.test", fetch: async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+      return new Response("{}", { status: 202, headers: { "Content-Type": "application/json" } });
+    } });
+    const scope = { tenantId: "tenant", assemblyId: "assembly", sessionId: "session" };
+    await client.deploySession!({ ...scope, environment: "dev", operationId: "operation", contractHash: "contract", environmentHash: "environment" });
+    assert.equal(calls[0]!.url, "http://fabric.test/studio/tenants/tenant/assemblies/assembly/sessions/session/deployments");
+    assert.deepEqual(calls[0]!.body, { environment: "dev", operationId: "operation", contractHash: "contract", environmentHash: "environment" });
+  });
+  it("provisions deployment secrets only in a write body and reads availability metadata only", async () => {
+    const calls: { url: string; method: string; tenant: string | null; body: unknown }[] = [];
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.test", fetch: async (input, init) => {
+      calls.push({ url: String(input), method: init?.method ?? "GET", tenant: new Headers(init?.headers).get("X-Unfurl-Tenant"),
+        body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ revision: "opaque-revision", configuredNames: ["CREDENTIAL_KEY"] }), { headers: { "Content-Type": "application/json" } });
+    } });
+    const scope = { tenantId: "a", environment: "local" };
+    const status = await client.getDeploymentSecrets!(scope);
+    assert.deepEqual(status, { revision: "opaque-revision", configuredNames: ["CREDENTIAL_KEY"] });
+    await client.saveDeploymentSecret!({ ...scope, name: "CREDENTIAL_KEY", expectedRevision: "", value: "synthetic-private-value" });
+    await client.removeDeploymentSecret!({ ...scope, name: "CREDENTIAL_KEY", expectedRevision: "opaque-revision" });
+    assert.deepEqual(calls.map(call => call.method), ["GET", "PUT", "DELETE"]);
+    assert.ok(calls.every(call => call.tenant === "a" && !call.url.includes("synthetic-private-value")));
+    assert.deepEqual(calls[1]!.body, { expectedRevision: "", value: "synthetic-private-value" });
+    assert.equal(calls[2]!.url, "http://fabric.test/studio/tenants/a/deployment-environments/local/secrets/CREDENTIAL_KEY?expectedRevision=opaque-revision");
+    const fixture = createHttpStudioFabricClient({ baseUrl: "http://fixture.test", fetch: createMockStudioApiFetch() });
+    await assert.rejects(fixture.getDeploymentSecrets!(scope), (failure: unknown) => {
+      assert.ok(failure instanceof StudioApiError); assert.match(JSON.stringify(failure.body), /fixture mode/); return true;
+    });
+  });
+  it("keeps signing generation and public fingerprint approval tenant-scoped and separate", async () => {
+    const calls: { path: string; method: string; body: unknown; tenant: string | null }[] = [];
+    const status = { configured: true, source: "TENANT", fingerprint: "a".repeat(64), publicKeyPem: "PUBLIC", trusted: false };
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.test", defaultTenantId: "other", fetch: async (input, init) => {
+      calls.push({ path: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined,
+        tenant: new Headers(init?.headers).get("X-Unfurl-Tenant") });
+      return new Response(JSON.stringify(status), { headers: { "Content-Type": "application/json" } });
+    } });
+    assert.deepEqual(await client.getSigningKey!({ tenantId: "tenant-a" }), status);
+    await client.generateSigningKey!({ tenantId: "tenant-a" });
+    await client.trustSigningKey!({ tenantId: "tenant-a", fingerprint: status.fingerprint });
+    assert.deepEqual(calls, [
+      { path: "http://fabric.test/studio/tenants/tenant-a/signing-key", method: "GET", body: undefined, tenant: "tenant-a" },
+      { path: "http://fabric.test/studio/tenants/tenant-a/signing-key", method: "POST", body: {}, tenant: "tenant-a" },
+      { path: "http://fabric.test/studio/tenants/tenant-a/signing-key/trust", method: "POST", body: { fingerprint: status.fingerprint }, tenant: "tenant-a" }
+    ]);
+    const fixture = createHttpStudioFabricClient({ baseUrl: "http://fixture.test", fetch: createMockStudioApiFetch() });
+    await assert.rejects(fixture.generateSigningKey!({ tenantId: "tenant-a" }), (error: unknown) => {
+      assert.ok(error instanceof StudioApiError);
+      assert.match(JSON.stringify(error.body), /fixture mode/);
+      return true;
+    });
+  });
+  it("forks explicitly configured release fixtures into a fresh scoped session", async () => {
+    const release = { id: "foundry", uri: "urn:test:foundry", version: "1.0.0", family: "foundry-only", profile: "default" };
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fixture.test", fetch: createMockStudioApiFetch({
+      publishedAssemblies: [release], publishedAssemblyForks: { foundry: { session: studioApiExampleSession,
+        origin: { uri: release.uri, version: release.version, definitionYaml: "fixture source", needsYaml: "fixture needs" } } }
+    }) });
+    const request = { tenantId: "tenant-local", assemblyId: "extended", releaseId: "foundry", displayName: "Extended" };
+    assert.deepEqual(await client.listPublishedAssemblies!({ tenantId: request.tenantId }), [release]);
+    const fork = await client.forkPublishedAssembly!(request);
+    assert.equal(fork.session.assemblyId, "extended");
+    assert.deepEqual(fork.session.compileRecords, []);
+    assert.equal((await client.loadReleaseOrigin!(request)).uri, release.uri);
+    await assert.rejects(client.forkPublishedAssembly!(request), (error: unknown) => {
+      assert.ok(error instanceof StudioApiError);
+      assert.match(JSON.stringify(error.body), /ASSEMBLY_EXISTS/);
+      return true;
+    });
+  });
+
+  it("serves release fixture routes explicitly without claiming live verification", async () => {
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fixture.test", fetch: createMockStudioApiFetch() });
+    assert.deepEqual(await client.listPublishedAssemblies!({ tenantId: "tenant-local" }), []);
+    assert.deepEqual(await client.loadReleaseOrigin!({ tenantId: "tenant-local", assemblyId: "new" }), {});
+    await assert.rejects(client.forkPublishedAssembly!({ tenantId: "tenant-local", assemblyId: "new", releaseId: "unknown", displayName: "New" }), (error: unknown) => {
+      assert.ok(error instanceof StudioApiError);
+      assert.match(JSON.stringify(error.body), /RELEASE_UNKNOWN/);
+      return true;
+    });
+  });
+
+  it("scopes published release listing and fork requests without exposing repository paths", async () => {
+    const calls: FetchCall[] = [];
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.local", fetch: fakeFetch(calls, {}) });
+    await client.listPublishedAssemblies!({ tenantId: "tenant a" });
+    await client.forkPublishedAssembly!({ tenantId: "tenant a", assemblyId: "new draft", releaseId: "foundry", displayName: "Extended" });
+    await client.loadReleaseOrigin!({ tenantId: "tenant a", assemblyId: "new draft" });
+    assert.deepEqual(calls.map(call => call.input), [
+      "http://fabric.local/studio/tenants/tenant%20a/published-assemblies",
+      "http://fabric.local/studio/tenants/tenant%20a/assemblies/new%20draft/fork-release",
+      "http://fabric.local/studio/tenants/tenant%20a/assemblies/new%20draft/fork-release"
+    ]);
+    assert.deepEqual(JSON.parse(calls[1]!.body!), { releaseId: "foundry", displayName: "Extended" });
+  });
+
   it("keeps the default timeout aligned with Foundry-backed authoring turns", () => {
     assert.equal(DEFAULT_STUDIO_REQUEST_TIMEOUT_MS, 120_000);
   });
@@ -1052,3 +1165,17 @@ function artifact(name: string) {
     url: `http://fabric.local/studio/assets/${name}`
   };
 }
+
+
+/** Functional commands preserve scope/source/suite pins and cancellation identity in the real HTTP adapter. */
+it("routes functional tests and cancellation to the selected environment", async () => {
+  const calls: FetchCall[] = [];
+  const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.test", fetch: fakeFetch(calls, { id: "run" }) });
+  const suite = { version: 1 as const, name: "checks", cases: [] };
+  await client.runFunctionalTests!({ tenantId: "tenant", environment: "dev", sourceDeploymentId: "source", environmentHash: "env", operationId: "run", acknowledgeEffects: true, suite });
+  await client.cancelFunctionalTests!({ tenantId: "tenant", environment: "dev", operationId: "run" });
+  assert.match(calls[0]!.input, /tenants\/tenant\/deployment-environments\/dev\/functional-tests$/);
+  assert.equal(JSON.parse(calls[0]!.body!).sourceDeploymentId, "source");
+  assert.equal(JSON.parse(calls[0]!.body!).acknowledgeEffects, true);
+  assert.match(calls[1]!.input, /functional-tests\/run\/cancel$/);
+});

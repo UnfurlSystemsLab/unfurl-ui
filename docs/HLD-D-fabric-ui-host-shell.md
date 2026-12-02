@@ -1547,3 +1547,14 @@ Additional Fabric Studio rules:
 - single-spa applications require lifecycle functions such as `bootstrap`, `mount`, and `unmount`.
 - single-spa recommends in-browser ES modules and import maps for its recommended setup.
 - Ghost separates themes from the core publishing platform, uses Handlebars templates, and supports controlled custom settings in themes.
+
+
+## Deployment-bound functional testing
+
+Studio's existing deployment inspector may author and submit declarative HTTP/API functional suites
+through the shared Fabric client contract. The host shell does not execute requests against applications
+or own testing state. The worker resolves platform-authorized service bindings and private principal
+references behind the deployment SPI test port. Results are deployment/environment/suite pinned, not
+browser-local simulated runtime facts. Details and limits follow D-FT in
+`../../unfurl-deployment/docs/LLD-deployment-lifecycle.md`. This does not add runtime chat or let a
+component webapp import another product's implementation.

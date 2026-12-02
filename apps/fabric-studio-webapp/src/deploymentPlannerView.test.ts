@@ -67,8 +67,9 @@ describe("deployment planner view", () => {
 
     assert.equal(response.status, "RESOLVED");
     assert.deepEqual(calls[0], {
+      tenantId: "tenant-local",
+      assemblyId: "assembly-demo",
       sessionId: "studio-session-123",
-      candidateId: "cand-abc123",
       baseCatalogHash: "sha256:catalog",
       deploymentPolicy: {
         preferredShapes: ["CONTAINERIZED_SERVICE", "IN_PROCESS_LIBRARY"],
@@ -134,7 +135,7 @@ function session(): StudioDraftSession {
     assemblyId: "assembly-demo",
     sessionId: "studio-session-123",
     baseCatalogHash: "sha256:catalog",
-    currentCandidateId: "cand-abc123",
+    currentCandidateId: "uploaded:unfurl-foundry-0.1.0-SNAPSHOT.jar",
     sceneRevision: 7,
     warnings: []
   };

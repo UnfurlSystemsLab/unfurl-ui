@@ -93,6 +93,12 @@ export type WorkbenchClient = Pick<
   | "listStudioFiles" | "listSessionHistory" | "createDraftComposition" | "applyIntent" | "getDraftSession"
   | "compileCandidate" | "resolveDeployment" | "converseAuthoring" | "heartbeatCollaborator" | "sessionEventsUrl"
   | "listAssemblies" | "loadContractDiff" | "verifyContract" | "loadView" | "loadOverlay"
+  | "listPublishedAssemblies" | "forkPublishedAssembly" | "loadReleaseOrigin"
+  | "getSigningKey" | "generateSigningKey" | "trustSigningKey"
+  | "getDeploymentSecrets" | "saveDeploymentSecret" | "removeDeploymentSecret"
+  | "functionalTestCapabilities" | "runFunctionalTests" | "cancelFunctionalTests"
+  | "deploymentCapabilities" | "deploymentHistory" | "deploySession"
+  | "deploymentAction" | "deploymentTargets" | "uploadDeploymentRuntimeInput"
   | "listEnvironments" | "saveEnvironment" | "deleteEnvironment" | "loadEmitPlan"
 >;
 
@@ -604,6 +610,36 @@ export function useWorkbenchComposition(options: WorkbenchCompositionOptions) {
       await intent(state, { type: "DISCONNECT", pipeId });
     }),
 
+    /** Batch Command: removes checked draft components sequentially through Fabric; stops at the first refusal. */
+    removeMany: (catalogEntryIds: readonly string[]) => run(async () => {
+      if (state?.status !== "READY") return;
+      setMultiAddOutcome(undefined);
+      const wanted = [...new Set(catalogEntryIds)].filter(entryId =>
+        (draftComponents ?? []).some(component => component.catalogEntryId === entryId));
+      let current: DraftWorkspaceState = state;
+      let removed = 0;
+      for (const catalogEntryId of wanted) {
+        const componentId = projectionNodeIdForCatalogEntry(projection, catalogEntryId) ?? `draft:${catalogEntryId}`;
+        const next = await intent(current, { type: "REMOVE_COMPONENT", componentId, catalogEntryId });
+        if (!intentAccepted(next)) {
+          const response = next.status === "READY" ? next.lastResponse : undefined;
+          const reason = next.status === "READY" && next.lastError ? next.lastError
+            : response?.status === "INVALID" ? `${response.reason}${response.details ? `: ${response.details}` : ""}`
+            : response?.status === "STALE_REVISION" ? `STALE_REVISION: Fabric is at revision ${response.expectedRevision}`
+            : "no answer from Fabric";
+          const outcome = `Removed ${removed} of ${wanted.length} components; stopped at ${labelForCatalogEntry(catalogEntryId)} (${reason}).`;
+          setMultiAddOutcome(outcome);
+          throw new Error(outcome);
+        }
+        current = next;
+        removed++;
+        setDraftComponents(items => removeDraftComponentItem(items ?? [], catalogEntryId));
+        onSelect(substrateSelection);
+        clearPreview();
+      }
+      setMultiAddOutcome(`Removed ${removed} of ${wanted.length} components.`);
+    }),
+
     /** REMOVE_COMPONENT through Fabric. */
     remove: (component: DraftComponentItem) => run(async () => {
       if (state?.status !== "READY") return;
@@ -680,11 +716,13 @@ export function useWorkbenchComposition(options: WorkbenchCompositionOptions) {
 
     /**
      * Compiles through Fabric with the planner's policy, pinning the response to the session, revision and policy sent.
-     * Only a response this request produced is pinned (§4.3 rule 6): a failed compile leaves the earlier result with
-     * its own inputs, so it stays out of date, and the failure shows as the state's `lastError`.
+     * Only a response this request produced is pinned (§4.3 rule 6): starting clears the earlier result, and a failure
+     * shows as the state's `lastError`, including retries with signing at an unchanged revision.
      */
     compile: () => run(async () => {
       if (state?.status !== "READY") return;
+      // A failed signed retry at the same revision must not keep presenting the previous unsigned response.
+      setCompileResult(undefined);
       const session = state.session;
       const policy = deploymentPolicy;
       const next = await compileDraftWorkspace(client, state, { sign, deploymentPolicy: policy });
@@ -878,7 +916,7 @@ export function useWorkbenchComposition(options: WorkbenchCompositionOptions) {
   };
 
   return {
-    tenantId, assemblyId, busy, state, readySession, data,
+    tenantId, assemblyId, busy, state, readySession, data, secretClient: client,
     catalog: { entries: catalog, files: catalogFiles, selectedFileId: selectedCatalogFileId, error: catalogError, knownIds: knownCatalogEntryIds, baseCatalogHash },
     selectCatalogFile: setSelectedCatalogFileId,
     draftComponents,
