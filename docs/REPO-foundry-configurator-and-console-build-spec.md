@@ -1,0 +1,39 @@
+# Foundry Configurator and Console webapp build plan
+
+Status: proposed, not implemented. The model and routes are unfurl-foundry's
+[HLD](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) and
+[LLD](../../unfurl-foundry/docs/LLD-agent-configurator-and-console.md); the webapp's design is
+[LLD-foundry-configurator-and-console](LLD-foundry-configurator-and-console.md). Each wave updates that LLD in the same
+change.
+
+## Layering and reuse
+
+- **Dependency direction.** `apps/foundry-webapp` → `foundry-client`, `graph-layout`, `design-system`,
+  `ui-contracts`, `theme-engine` → `http-transport`. No package imports the app; `foundry-client` imports no React.
+- **Reuse:**
+  - `fabric-studio-webapp`'s single-spa lifecycle shape;
+  - `fabric-validation-client`'s transport, extracted to `http-transport` with its exports kept;
+  - the planned `foundry-client` and conversation experience of the reusable-runtime-experiences plan;
+  - Studio's SVG graph rendering pattern.
+- **No fake backend.** A missing Foundry route is shown as unavailable with its reason, never answered by a fixture.
+  Fixtures exist only in tests and in the explicitly labelled development preview.
+
+## Waves
+
+| Wave | Needs from Foundry (build-spec phase 10) | Deliverables | Acceptance gate |
+|---|---|---|---|
+| 0 transport extraction | none | `http-transport` extracted; `fabric-validation-client` re-exports it | every existing `fabric-validation-client` and Studio test passes unchanged |
+| 1 read-only Configurator and Console | slice 1 | `foundry-webapp` lifecycle, routes, `FlowPicture`, `loopLayout` (shape version 1) and `patternLayout` (`GRAPH`, `SINGLE`); agent and composition views; run drawing from checkpoints | hosted and standalone mount; both identity paths; unknown shape version message; history drawn with `source: CHECKPOINT` and its note |
+| 2 durable views | slice 2 | waits list and decisions; reconciled history with `completeness` | every wait kind on its route; `RETAKE` refused with `FENCE_UNAVAILABLE` keeps the wait; `FAIL` warning; `COMPLETE`, `INCOMPLETE` and `OPEN` shown |
+| 3 agent editing | slice 3 | draft store, stage panels, back-edge limits, validate-as-you-edit, save, run | server issues land on the named element; a save conflict keeps the draft; read-only reasons |
+| 4 composition editing | slice 4 | `ROUTER` editor; composition save and run; read-only without the store | `onNoRoute` required; router outcomes visible in runs |
+| 5 supervisor | slice 5 | `patternLayout(SUPERVISOR)`, worker drill-down from delegation events | a worker's run opens from its supervisor's |
+| 6 handoff | slice 6 | `patternLayout(HANDOFF)`, handoff editor with `extension` and ceiling, activation-aware run overlay | `onLimit` has no preselected value; repeated participants shown as separate activations; grant offered only when allowed |
+| 7 input policy | slice 7 | input-policy stage panel | both paths of the Foundry HLD's section 6 |
+
+## Validation
+
+- Typecheck and the test suite with the TAP reporter from an upper-case `C:` working directory (React loads twice
+  otherwise).
+- Each wave runs against a real Foundry built from the matching phase-10 slice, in addition to fixture tests. Without
+  a real Foundry, the wave is not accepted.
