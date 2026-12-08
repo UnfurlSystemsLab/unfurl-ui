@@ -8,6 +8,7 @@
       "@unfurl/component-manifest": ["./packages/component-manifest/src/index.ts"],
       "@unfurl/visual-manifest": ["./packages/visual-manifest/src/index.ts"],
       "@unfurl/fabric-scene-model": ["./packages/fabric-scene-model/src/index.ts"],
+      "@unfurl/http-transport": ["./packages/http-transport/src/index.ts"],
       "@unfurl/fabric-validation-client": ["./packages/fabric-validation-client/src/index.ts"],
       "@unfurl/theme-engine": ["./packages/theme-engine/src/index.ts"],
       "@unfurl/three-renderer": ["./packages/three-renderer/src/index.ts"],

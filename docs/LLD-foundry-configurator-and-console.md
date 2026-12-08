@@ -1,7 +1,7 @@
 # LLD: Foundry Configurator and Console webapp
 
-Status: **proposed design, for review.** Nothing here is implemented. The model, the management routes and the
-decisions are in unfurl-foundry
+Status: **proposed design, for review**, except section 1.1 (`http-transport`), implemented in wave 0 on
+2026-12-08. The model, the management routes and the decisions are in unfurl-foundry
 [HLD-agent-configurator-and-console](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) (called "the
 HLD" below); this document is how the webapp is built on them.
 
@@ -18,6 +18,30 @@ standalone modes, manifests), [HLD-reusable-runtime-experiences](HLD-reusable-ru
 | `packages/http-transport` | new, extracted | the transport pieces `fabric-validation-client/src/httpClient.ts` already has (`FetchLike`, request timeout, bearer header from `getAccessToken`, error-envelope parsing into a typed error) moved out so both clients use one copy; `fabric-validation-client` re-exports what it exported before, so its callers do not change |
 | `packages/graph-layout` | extended | adds the layouts in section 4 beside `gridLayout` |
 | `packages/design-system`, `theme-engine`, `ui-contracts`, `component-manifest` | reused | tokens, theme, `UnfurlMicroAppProps`, the manifest |
+
+### 1.1 `http-transport` (wave 0)
+
+The one copy of the HTTP transport that every typed client in this workspace builds on. It knows nothing about any
+service's routes or error vocabulary, and it imports no React. Each piece below moved out of
+`fabric-validation-client/src/httpClient.ts` unchanged in behavior, so Fabric Studio's requests, headers, timeouts and
+messages are byte-for-byte what they were.
+
+| Export | Pattern | Contract |
+|---|---|---|
+| `FetchLike`, `FetchResponseLike` | Port | the minimal fetch shape a client needs (method, string headers, string body, abort signal; `ok`, `status`, `statusText`, `json()`), so tests and hosts can supply their own |
+| `AccessTokenProvider` | Port | the host's `getAccessToken`: called once per request, never cached or persisted |
+| `createBearerFetch(fetch, getAccessToken?)` | Decorator | without a provider, the request goes out unchanged with no `Authorization` header (identity not in the contract). With one, each request gets a fresh `Authorization: Bearer <token>`; an empty token is refused before any request is sent, and a request aborted while the token was fetched is not sent |
+| `createTimeoutFetch(fetch, timeoutMs, serviceName)` | Decorator | aborts and rejects after `timeoutMs`, for the response headers and again for the body (`json()`). Messages: `<serviceName> timed out after <n> ms: <METHOD> <url>` and `<serviceName> response body timed out after <n> ms: <METHOD> <url>`. `undefined` disables it |
+| `normalizeRequestTimeoutMs(value, defaultMs)` | Guard | absent gives `defaultMs`, `0` disables the guard, a negative or non-finite value is a configuration error, anything else is truncated to a whole millisecond of at least 1 |
+| `normalizeBaseUrl(url)`, `queryString(values)` | helpers | a non-blank base URL without its trailing `/`; a query string from the non-blank values, or `""` |
+| `HttpApiError` | typed error | a non-2xx answer: `status`, and `body`, the service's parsed JSON error envelope (`undefined` when there was none). Each client reads its own service's envelope from `body`, usually through a subclass (Fabric Studio's `StudioApiError`) |
+| `createHttpTransport(options)` | Factory | composes the above in this order, so the token is fetched inside the timeout: `fetch` (or `globalThis.fetch`; required), the bearer decorator, the timeout decorator (`requestTimeoutMs`, else `defaultRequestTimeoutMs`), then the base URL. It returns `{ baseUrl, request }` |
+| `HttpTransport.request<T>(method, path, body?, headers?)` | Adapter | one JSON request to `baseUrl + path` with `Content-Type: application/json` and the caller's headers. A body is sent as JSON when given. A non-2xx answer throws `options.createError(message, status, body)` (default: `HttpApiError`) with the message `<serviceName> failed: <METHOD> <path> HTTP <status> <statusText>`; a `204` resolves to `undefined` |
+
+`fabric-validation-client` builds its client on `createHttpTransport` with `serviceName: "Fabric Studio API"`, a
+default timeout of `DEFAULT_STUDIO_REQUEST_TIMEOUT_MS` and `StudioApiError` (now a subclass of `HttpApiError`) as its
+error. It re-exports `FetchLike` and `FetchResponseLike`, so its callers' imports do not change. `foundry-client` (wave
+1) builds on the same transport and reads Foundry's own error envelope from `HttpApiError.body`.
 
 ## 2. Mounting
 
@@ -138,3 +162,8 @@ standalone modes, manifests), [HLD-reusable-runtime-experiences](HLD-reusable-ru
 
 In waves, each gated on its Foundry slice, as
 [REPO-foundry-configurator-and-console-build-spec](REPO-foundry-configurator-and-console-build-spec.md) lists.
+
+| Wave | Status |
+|---|---|
+| 0 transport extraction | implemented 2026-12-08 (section 1.1) |
+| 1 to 7 | not started |
