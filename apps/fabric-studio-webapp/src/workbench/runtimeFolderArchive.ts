@@ -19,6 +19,11 @@ export async function runtimeFolderArchive(files: readonly File[]): Promise<File
     const path = parts.join("/");
     if (path.length > 512 || parts.length > 32 || parts.some(part => !/^[A-Za-z0-9_.-]+$/.test(part) || part === "." || part === "..") || names.has(path))
       throw new Error("Configuration paths must be unique, safe relative names (letters, digits, underscore, dot or hyphen), at most 32 levels and 512 characters.");
+    // Secret-mount convention (unfurl-deployment LLD-deployment-lifecycle): refused, never skipped, before any byte is read.
+    // The selected root is checked too, before it is stripped: selecting a secrets folder itself would otherwise package
+    // its files at the archive root, hiding the secrets-folder context from Fabric's own check.
+    if ([selectedRoot, ...parts.slice(0, -1)].some(part => part.toLowerCase() === "secrets"))
+      throw new Error(`Runtime configuration cannot include ${selectedRoot}/${path}: files inside a secrets folder belong in Configure deployment secrets.`);
     names.add(path); expanded += file.size;
     if (expanded > MAX_EXPANDED) throw new Error("Configuration folder exceeds the 64 MiB expanded limit.");
     return { file, path };

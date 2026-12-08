@@ -35,6 +35,25 @@ it("refuses invalid selections before reading files", async () => {
   await assert.rejects(runtimeFolderArchive([oversized]), /64 MiB/);
 });
 
+/** Files inside any secrets folder refuse before any byte is read; names that merely mention secrets remain configuration. */
+it("refuses files inside secrets folders before reading", async () => {
+  for (const path of ["deployment/secrets/.gitignore", "deployment/quickstart/secrets/tenant-local/providers/google-api-key", "deployment/a/SECRETS/key"]) {
+    const files = [selected("deployment/profiles/runtime.yaml"), selected(path)];
+    for (const file of files) file.arrayBuffer = async () => { throw new Error("Must validate before reading"); };
+    await assert.rejects(runtimeFolderArchive(files), (error: unknown) => error instanceof Error
+      && error.message.includes("inside a secrets folder") && error.message.includes(path.slice("deployment/".length)));
+  }
+  // Selecting a secrets folder itself is refused too: its root is checked before it is stripped from archive paths.
+  for (const path of ["secrets/api-key", "Secrets/providers/key"]) {
+    const file = selected(path);
+    file.arrayBuffer = async () => { throw new Error("Must validate before reading"); };
+    await assert.rejects(runtimeFolderArchive([file]), (error: unknown) => error instanceof Error
+      && error.message.includes("inside a secrets folder") && error.message.includes(path));
+  }
+  const zip = await runtimeFolderArchive([selected("deployment/secrets", "plain"), selected("deployment/config/secrets.yaml", "plain")]);
+  assert.deepEqual(Object.keys(unzipSync(new Uint8Array(await zip.arrayBuffer()))), ["config/secrets.yaml", "secrets"]);
+});
+
 /** Incompressible files must not bypass the backend archive cap; the asynchronous encoder also exercises its worker path. */
 it("bounds the resulting archive size", async () => {
   const file = new File([randomFillSync(new Uint8Array(16 * 1024 * 1024 + 1))], "random");
