@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { FoundryClient } from "@unfurl/foundry-client";
+import type { DraftStorage } from "./draftStore.js";
 
 /** What every screen needs: the Foundry client, and the caller it acts for. */
 export type FoundrySession = {
@@ -9,6 +10,8 @@ export type FoundrySession = {
   readonly tenantId: string;
   /** The caller's user. */
   readonly userId: string;
+  /** Where unsaved drafts are kept (LLD 10.3): the browser's `sessionStorage` when mounted, an in-memory one in tests. */
+  readonly drafts: DraftStorage;
 };
 
 const FoundrySessionContext = createContext<FoundrySession | undefined>(undefined);

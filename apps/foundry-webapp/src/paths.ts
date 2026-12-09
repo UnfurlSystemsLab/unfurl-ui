@@ -25,3 +25,11 @@ export function compositionPath(ref: string): string {
 export function runPath(kind: "agent" | "composition", runId: string): string {
   return `/console/runs/${kind === "agent" ? "agents" : "compositions"}/${encodeURIComponent(runId)}`;
 }
+
+/** The editor of a new agent (LLD 10.1). */
+export const NEW_AGENT_PATH = "/configurator/agents/new";
+
+/** The editor of a draft derived from an agent version (LLD 10.1). */
+export function editAgentPath(ref: string): string {
+  return `${agentPath(ref)}/edit`;
+}

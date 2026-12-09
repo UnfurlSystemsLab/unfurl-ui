@@ -41,7 +41,7 @@ export async function mount(props: FoundryMountProps) {
   roots.set(props.domElement, root);
   root.render(
     <BrowserRouter basename={props.basePath ?? foundryWebappManifest.webapp.routePrefix}>
-      <FoundryApp session={{ client, tenantId: props.tenantId, userId: props.user.id }} />
+      <FoundryApp session={{ client, tenantId: props.tenantId, userId: props.user.id, drafts: window.sessionStorage }} />
     </BrowserRouter>
   );
 }

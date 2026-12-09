@@ -9,6 +9,7 @@ import {
   TENANT,
   USER,
   byClass,
+  memoryStorage,
   recorded,
   recordedBody,
   recordedRunId,
@@ -266,7 +267,7 @@ describe("containment and routing", () => {
   it("answers an unknown path with a link to the Configurator", async () => {
     const view = await renderTree(
       <MemoryRouter initialEntries={["/no-such-page"]}>
-        <FoundryApp session={{ client: replayClient("secured", replayFoundry("secured")), tenantId: TENANT, userId: USER }} />
+        <FoundryApp session={{ client: replayClient("secured", replayFoundry("secured")), tenantId: TENANT, userId: USER, drafts: memoryStorage() }} />
       </MemoryRouter>
     );
     assert.match(textOf(view), /This page does not exist\./);

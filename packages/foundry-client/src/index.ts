@@ -1,7 +1,9 @@
 /**
  * The typed Foundry client (LLD-foundry-configurator-and-console, 9.2): an Adapter from Foundry's management HTTP routes to
  * typed calls, built on the shared `@unfurl/http-transport`. It imports no React. The types mirror Foundry's own view records
- * (`ManagementViews`, `ConfiguratorViews`, `CheckpointHistoryProjector`); wave 1 carries the read-only calls.
+ * (`ManagementViews`, `ConfiguratorViews`, `CheckpointHistoryProjector`). Wave 1 carries the read-only calls; wave 3 adds
+ * agent editing (LLD 10.2): an agent's editable source, the dry-run validate route, create, start, and the model and tool
+ * choices.
  */
 import { HttpApiError, createHttpTransport, queryString, type AccessTokenProvider, type FetchLike, type HttpMethod } from "@unfurl/http-transport";
 
@@ -195,6 +197,63 @@ export type FoundryHistory<Run> = {
 /** One page request of a history: `limit` from 1 to 500, and the previous page's `nextCursor`. */
 export type FoundryHistoryPage = { readonly limit: number; readonly after?: string };
 
+/** One HTTP tool an agent brings, as the create request and an agent's source carry it (`AgentCreation.ToolSpec`). */
+export type FoundryToolSpec = {
+  readonly name: string;
+  readonly endpoint: string;
+  readonly method?: string | null;
+  readonly timeoutSeconds?: number | null;
+  readonly protectedService?: string | null;
+};
+
+/**
+ * Foundry's create request: the agent definition as JSON (kept as the author's map, so fields an editor has no panel for
+ * survive), the Markdown prompts it brings by template id, and the HTTP tools it brings.
+ */
+export type FoundryAgentRequest = {
+  readonly definition: Readonly<Record<string, unknown>>;
+  readonly prompts: Readonly<Record<string, string>>;
+  readonly tools: readonly FoundryToolSpec[];
+};
+
+/** One problem with a draft (`DraftIssue`): a stable code, the RFC 6901 JSON Pointer of the element in the request, and why. */
+export type FoundryDraftIssue = { readonly code: string; readonly path: string; readonly message: string };
+
+/** The dry-run answer (`AgentValidationView`): `view` (with `source: "draft"`) is present exactly when the draft is valid. */
+export type FoundryAgentValidation = {
+  readonly valid: boolean;
+  readonly issues: readonly FoundryDraftIssue[];
+  readonly view: FoundryAgentView | null;
+};
+
+/** An agent version's editable source (`AgentSourceView`), in the create request's shape. */
+export type FoundryAgentSource = FoundryAgentRequest & { readonly agentRef: string; readonly source: string; readonly digest: string };
+
+/** The answer of a create (`CreatedAgentView`): `created` is false when an identical agent already existed. */
+export type FoundryCreatedAgent = {
+  readonly agentRef: string;
+  readonly tenantId: string;
+  readonly digest: string;
+  readonly source: string;
+  readonly created: boolean;
+};
+
+/** One model provider of the deployment (`ProviderStatus`); its `name` is what a definition's `modelRef` names. */
+export type FoundryProviderStatus = {
+  readonly name: string;
+  readonly binding: string;
+  readonly capabilities: Readonly<Record<string, unknown>> | null;
+  readonly credentials: Readonly<Record<string, unknown>>;
+};
+
+/** The deployment's tools as the caller's tenant sees them (`ToolRegistryStatus`); a binding's `name` is a tool reference. */
+export type FoundryToolRegistryStatus = {
+  readonly source: string;
+  readonly tenantId: string | null;
+  readonly toolCount: number;
+  readonly bindings: readonly { readonly name: string; readonly binding: string; readonly bindingType: string; readonly reference: string }[];
+};
+
 /** The largest history page Foundry serves (`MAX_HISTORY_PAGE`). */
 export const MAX_HISTORY_PAGE = 500;
 
@@ -212,21 +271,29 @@ export const FOUNDRY_OPERATIONS = {
   compositionView: { method: "GET", path: "/management/compositions/{compositionRef}/view", permission: "foundry.composition.discover" },
   agentRun: { method: "GET", path: "/management/agents/runs/{runId}", permission: "foundry.agent.read" },
   agentHistory: { method: "GET", path: "/management/agents/runs/{runId}/events", permission: "foundry.agent.read" },
-  compositionHistory: { method: "GET", path: "/management/compositions/runs/{runId}/events", permission: "foundry.composition.read" }
+  compositionHistory: { method: "GET", path: "/management/compositions/runs/{runId}/events", permission: "foundry.composition.read" },
+  agentSource: { method: "GET", path: "/management/agents/{agentRef}/definition", permission: "foundry.agent.create" },
+  validateAgent: { method: "POST", path: "/management/agents/validate", permission: "foundry.agent.create" },
+  createAgent: { method: "POST", path: "/management/agents", permission: "foundry.agent.create" },
+  startAgent: { method: "POST", path: "/management/agents/start", permission: "foundry.agent.start" },
+  providers: { method: "GET", path: "/management/providers", permission: "foundry.provider.read" },
+  tools: { method: "GET", path: "/management/tools", permission: "foundry.tool.read" }
 } as const satisfies Readonly<Record<string, FoundryOperation>>;
 
 /** The name of one of the client's operations. */
 export type FoundryOperationName = keyof typeof FOUNDRY_OPERATIONS;
 
 /**
- * A Foundry refusal or failure: the HTTP status, Foundry's envelope `{error, code}`, and the permission the refused route
- * needs. Foundry's 403 says only "operation is not permitted"; the client knows the route, so the screen can name it.
+ * A Foundry refusal or failure: the HTTP status, Foundry's envelope `{error, code, issues?}`, and the permission the refused
+ * route needs. Foundry's 403 says only "operation is not permitted"; the client knows the route, so the screen can name it.
  */
 export class FoundryApiError extends HttpApiError {
   /** Foundry's machine code (`FORBIDDEN`, `NOT_FOUND`, `TENANT_REQUIRED`, ...), when its envelope carried one. */
   readonly code: string | undefined;
   /** Foundry's own words for the refusal, when its envelope carried them. */
   readonly reason: string | undefined;
+  /** Every problem of a refused agent request, each at its JSON Pointer (LLD 10.2); empty when the envelope has none. */
+  readonly issues: readonly FoundryDraftIssue[];
 
   /**
    * @param message    the request line and status
@@ -238,9 +305,10 @@ export class FoundryApiError extends HttpApiError {
   constructor(message: string, status: number, body: unknown, readonly operation: FoundryOperationName, readonly permission: string) {
     super(message, status, body);
     this.name = "FoundryApiError";
-    const envelope = body !== null && typeof body === "object" ? body as { readonly error?: unknown; readonly code?: unknown } : {};
+    const envelope = body !== null && typeof body === "object" ? body as { readonly error?: unknown; readonly code?: unknown; readonly issues?: unknown } : {};
     this.code = typeof envelope.code === "string" ? envelope.code : undefined;
     this.reason = typeof envelope.error === "string" ? envelope.error : undefined;
+    this.issues = Array.isArray(envelope.issues) ? envelope.issues.filter(isDraftIssue) : [];
   }
 
   /** True for a refusal of who the caller is or what it may do (401, 403). */
@@ -279,7 +347,14 @@ export type FoundryClientOptions = {
 /** The default request timeout. */
 export const DEFAULT_FOUNDRY_REQUEST_TIMEOUT_MS = 60_000;
 
-/** The wave 1 calls (read-only). */
+/** Guard: one well-formed issue of a refusal's envelope. */
+function isDraftIssue(value: unknown): value is FoundryDraftIssue {
+  if (value === null || typeof value !== "object") return false;
+  const issue = value as Record<string, unknown>;
+  return typeof issue.code === "string" && typeof issue.path === "string" && typeof issue.message === "string";
+}
+
+/** The client's calls: wave 1's reads, and wave 3's agent editing. */
 export type FoundryClient = {
   /** True when identity is in the contract (the client sends bearer tokens), false on a trusted network. */
   readonly identity: boolean;
@@ -290,6 +365,18 @@ export type FoundryClient = {
   readonly agentRun: (runId: string) => Promise<FoundryAgentRun>;
   readonly agentHistory: (runId: string, page: FoundryHistoryPage) => Promise<FoundryHistory<FoundryAgentRunSummary>>;
   readonly compositionHistory: (runId: string, page: FoundryHistoryPage) => Promise<FoundryHistory<FoundryCompositionRunSummary>>;
+  /** An agent version's editable source; served only with the created-agent store. */
+  readonly agentSource: (agentRef: string) => Promise<FoundryAgentSource>;
+  /** The dry run of {@link FoundryClient.createAgent}: every issue, or the draft's view. Stores nothing. */
+  readonly validateAgent: (request: FoundryAgentRequest) => Promise<FoundryAgentValidation>;
+  /** Stores a new agent version for the caller's tenant; a refusal's issues are on {@link FoundryApiError.issues}. */
+  readonly createAgent: (request: FoundryAgentRequest) => Promise<FoundryCreatedAgent>;
+  /** Starts an exact agent version with its input; answers the run as it stands when the start returns. */
+  readonly startAgent: (agentRef: string, input: Readonly<Record<string, unknown>>) => Promise<FoundryAgentRun>;
+  /** The deployment's model providers, for the model choices. */
+  readonly providers: () => Promise<readonly FoundryProviderStatus[]>;
+  /** The deployment's tools for the caller's tenant, for the tool choices. */
+  readonly tools: () => Promise<FoundryToolRegistryStatus>;
 };
 
 /**
@@ -313,8 +400,11 @@ export function createFoundryClient(options: FoundryClientOptions): FoundryClien
   });
   const callerHeaders: Record<string, string> = identity ? {} : { "X-Unfurl-Tenant": options.tenantId, "X-Unfurl-User": options.userId };
 
-  /** Adapter step: one operation, its path parameters encoded, its failure typed with the operation's permission. */
-  async function call<T>(name: FoundryOperationName, parameters: Readonly<Record<string, string>> = {}, query = ""): Promise<T> {
+  /**
+   * Adapter step: one operation, its path parameters encoded, its JSON body when it has one, its failure typed with the
+   * operation's permission.
+   */
+  async function call<T>(name: FoundryOperationName, parameters: Readonly<Record<string, string>> = {}, query = "", body?: unknown): Promise<T> {
     const operation = FOUNDRY_OPERATIONS[name];
     const path = operation.path.replace(/\{(\w+)\}/g, (_match, key: string) => {
       const value = parameters[key];
@@ -322,7 +412,7 @@ export function createFoundryClient(options: FoundryClientOptions): FoundryClien
       return encodeURIComponent(value);
     });
     try {
-      return await transport.request<T>(operation.method, path + query, undefined, callerHeaders);
+      return await transport.request<T>(operation.method, path + query, body, callerHeaders);
     } catch (error) {
       if (error instanceof HttpApiError) {
         throw new FoundryApiError(error.message, error.status, error.body, name, operation.permission);
@@ -348,7 +438,16 @@ export function createFoundryClient(options: FoundryClientOptions): FoundryClien
     compositionView: async compositionRef => call("compositionView", { compositionRef }),
     agentRun: async runId => call("agentRun", { runId }),
     agentHistory: async (runId, page) => call("agentHistory", { runId }, pageQuery(page)),
-    compositionHistory: async (runId, page) => call("compositionHistory", { runId }, pageQuery(page))
+    compositionHistory: async (runId, page) => call("compositionHistory", { runId }, pageQuery(page)),
+    agentSource: async agentRef => call("agentSource", { agentRef }),
+    validateAgent: async request => call("validateAgent", {}, "", request),
+    createAgent: async request => call("createAgent", {}, "", request),
+    startAgent: async (agentRef, input) => {
+      if (!agentRef.trim()) throw new Error("agentRef is required");
+      return call("startAgent", {}, "", { agentRef, input });
+    },
+    providers: async () => call("providers"),
+    tools: async () => call("tools")
   };
 }
 
@@ -368,6 +467,11 @@ export function isTerminalRunStatus(status: FoundryRunStatus): boolean {
 /** True when the profile serves the composition view and history routes (Foundry LLD 7.1: `composition.run` served). */
 export function servesCompositionViews(profile: FoundryProfile): boolean {
   return profile.routes.includes("GET /management/compositions/*");
+}
+
+/** True when the profile serves agent authoring: create, validate and an agent's source (Foundry LLD 10.1, the store bound). */
+export function servesAgentAuthoring(profile: FoundryProfile): boolean {
+  return profile.routes.includes("POST /management/agents");
 }
 
 /** Splits an exact `id@version` reference; anything else is refused, as Foundry refuses it. */
