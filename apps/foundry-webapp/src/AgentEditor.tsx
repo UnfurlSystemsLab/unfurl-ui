@@ -5,7 +5,7 @@
  * the validate route; the answer's issues land on the fields they name, and a valid answer's view redraws the picture.
  * Save and Run post the draft to Foundry. The editor holds no rules of its own: Foundry decides what is valid.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   FoundryApiError,
@@ -105,7 +105,8 @@ export function editorTargets(request: AgentDraft["request"], selected: number):
 
 /**
  * The editor. `initial` is the draft to start from (restored from the store, a source, or a new agent); every change is
- * kept in `store`, and a saved draft is removed from it.
+ * kept in `store`, and a saved draft is removed from it. While a save (or run) is in flight the draft is frozen, so what
+ * is saved is what is on the screen and no edit can be lost to the save's success (LLD 10.6).
  */
 export function AgentEditor({ initial, restoredAt, origin, store, choices, onDiscard }: {
   readonly initial: AgentDraft; readonly restoredAt?: Date; readonly origin: DraftOrigin; readonly store: DraftStore;
@@ -121,6 +122,11 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
   const [runInput, setRunInput] = useState("{}");
   const [runInputProblem, setRunInputProblem] = useState<string>();
   const [lastView, setLastView] = useState<FoundryAgentView>();
+  // Set synchronously when a save starts, so a change arriving before the "saving" render is refused too.
+  const inFlight = useRef(false);
+  // An editor the author has left does not navigate when its save answers.
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const request = draft.request;
   const validation = useDraftValidation(request, (candidate: AgentDraft["request"]) => client.validateAgent(candidate));
 
@@ -139,32 +145,44 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
   const targets = useMemo(() => editorTargets(request, current), [request, current]);
   const placed = useMemo(() => placeIssues(issues, targets), [issues, targets]);
   const viewIsCurrent = answer?.valid === true;
-  const canSave = answer?.valid === true && !validation.checking && saveState.state !== "saving";
+  const busy = saveState.state === "saving";
+  const canSave = answer?.valid === true && !validation.checking && !busy;
 
-  /** Applies one change to the draft; a change the model refuses (a duplicate phase id) is shown, and nothing changes. */
+  /**
+   * Applies one change to the draft; a change the model refuses (a duplicate phase id) is shown, and nothing changes. A
+   * change while a save is in flight is refused: the fields are disabled then, and this is the guarantee behind it.
+   */
   const change = (edit: (value: AgentDraft["request"]) => AgentDraft["request"]) => {
+    if (inFlight.current) return;
     try {
       const next = edit(request);
       setEditError(undefined);
       if (next === request) return;
       setDraft({ ...draft, request: next });
       setEdited(true);
-      if (saveState.state !== "saving") setSaveState({ state: "idle" });
+      setSaveState({ state: "idle" });
     } catch (error) {
       setEditError(error instanceof Error ? error.message : String(error));
     }
   };
 
-  /** Posts the draft; a refusal keeps it and places the issues (a 409 asks for a new version). */
+  /**
+   * Posts the draft, frozen until the answer; a refusal keeps it and places the issues (a 409 asks for a new version). On
+   * success the kept draft is settled: removed only if it is this draft, so a newer one kept elsewhere stays. A successful
+   * save stays "saving" (frozen) for the caller, which navigates or, for a run, starts it.
+   */
   const save = async (): Promise<FoundryCreatedAgent | undefined> => {
+    inFlight.current = true;
     setSaveState({ state: "saving" });
+    const saved: AgentDraft = draft;
     try {
-      const created = await client.createAgent(request);
-      store.discard(draft.sourceRef);
+      const created = await client.createAgent(saved.request);
+      store.settle(saved);
       return created;
     } catch (error) {
+      inFlight.current = false;
       if (error instanceof FoundryApiError && error.issues.length > 0) {
-        setSaveState({ state: "refused", request, issues: error.issues, conflict: error.status === 409, error });
+        setSaveState({ state: "refused", request: saved.request, issues: error.issues, conflict: error.status === 409, error });
       } else {
         setSaveState({ state: "failed", error });
       }
@@ -174,7 +192,7 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
 
   const onSave = async () => {
     const created = await save();
-    if (created) navigate(agentPath(created.agentRef));
+    if (created && mounted.current) navigate(agentPath(created.agentRef));
   };
 
   const onRun = async () => {
@@ -191,8 +209,10 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
     if (!created) return;
     try {
       const run = await client.startAgent(created.agentRef, input as Record<string, unknown>);
-      navigate(runPath("agent", run.runId));
+      if (mounted.current) navigate(runPath("agent", run.runId));
     } catch (error) {
+      // Saved but not started: the draft is no longer in flight, and edits resume (a further save makes a new version).
+      inFlight.current = false;
       setSaveState({ state: "startFailed", saved: created, error });
     }
   };
@@ -217,7 +237,7 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
             : <>Derived from <Link to={agentPath(origin.ref)}>{origin.ref}</Link>. Saving makes a new version; the original is unchanged.</>}</p>
           {restoredAt && (
             <p className="foundry-note" role="note">
-              Restored the draft kept in this browser tab ({restoredAt.toLocaleString()}). <button type="button" onClick={onDiscard}>Discard the draft</button>
+              Restored the draft kept in this browser tab ({restoredAt.toLocaleString()}). <button type="button" disabled={busy} onClick={onDiscard}>Discard the draft</button>
             </p>
           )}
           <ValidationStatus checking={validation.checking} answer={answer} failure={validateFailure} />
@@ -225,7 +245,7 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
           <SaveStatus state={saveState} />
           <div className="foundry-actions">
             <button type="button" disabled={!canSave} onClick={() => { void onSave(); }}>Save</button>
-            <label>Run input (JSON) <textarea rows={2} value={runInput} onChange={event => { setRunInput(event.target.value); setRunInputProblem(undefined); }} /></label>
+            <label>Run input (JSON) <textarea rows={2} value={runInput} disabled={busy} onChange={event => { setRunInput(event.target.value); setRunInputProblem(undefined); }} /></label>
             <button type="button" disabled={!canSave} onClick={() => { void onRun(); }}>Save and run</button>
           </div>
           {runInputProblem && <p className="foundry-error" role="alert">{runInputProblem}</p>}
@@ -233,49 +253,53 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
 
         <IssueList issues={issues} current={answer !== undefined || refusal !== undefined} />
 
-        <section className="foundry-panel" aria-label="Identity">
-          <h2>Identity</h2>
-          <TextField label="Id" path="/definition/id" value={textAt(request, "/definition/id")} onChange={text => change(value => setAt(value, "/definition/id", text))} />
-          <TextField label="Version" path="/definition/version" value={textAt(request, "/definition/version")} placeholder="a new exact version, e.g. 1.1.0"
-            onChange={text => change(value => setAt(value, "/definition/version", text))} />
-          <ModelField label="Default model" path="/definition/defaultModelRef" none="No default model" models={choices.models} choices={modelChoices}
-            value={textAt(request, "/definition/defaultModelRef")} onChange={text => change(value => setTextField(value, "/definition/defaultModelRef", text))} />
-        </section>
+        {/* Every field of the draft, disabled together while a save is in flight (LLD 10.6). */}
+        <fieldset className="foundry-editor-fields" disabled={busy} aria-busy={busy}>
 
-        <PhaseList request={request} current={current} issues={issues} onSelect={setSelected} change={change} />
+          <section className="foundry-panel" aria-label="Identity">
+            <h2>Identity</h2>
+            <TextField label="Id" path="/definition/id" value={textAt(request, "/definition/id")} onChange={text => change(value => setAt(value, "/definition/id", text))} />
+            <TextField label="Version" path="/definition/version" value={textAt(request, "/definition/version")} placeholder="a new exact version, e.g. 1.1.0"
+              onChange={text => change(value => setAt(value, "/definition/version", text))} />
+            <ModelField label="Default model" path="/definition/defaultModelRef" none="No default model" models={choices.models} choices={modelChoices}
+              value={textAt(request, "/definition/defaultModelRef")} onChange={text => change(value => setTextField(value, "/definition/defaultModelRef", text))} />
+          </section>
 
-        <section className="foundry-panel" aria-label="Picture">
-          <h2>Picture</h2>
-          {!lastView && <p>The picture appears once Foundry accepts the draft.</p>}
-          {lastView && !viewIsCurrent && <p className="foundry-note" role="note">As last validated: the current draft is not yet accepted.</p>}
-          {lastView && lastView.phases.length > 1 && (
-            <PhaseGraphPanel view={lastView} selected={phase ? String(phase.id) : ""} onSelect={id => {
-              const index = phases.findIndex(item => item.id === id);
-              if (index >= 0) setSelected(index);
-            }} />
+          <PhaseList request={request} current={current} issues={issues} onSelect={setSelected} change={change} />
+
+          <section className="foundry-panel" aria-label="Picture">
+            <h2>Picture</h2>
+            {!lastView && <p>The picture appears once Foundry accepts the draft.</p>}
+            {lastView && !viewIsCurrent && <p className="foundry-note" role="note">As last validated: the current draft is not yet accepted.</p>}
+            {lastView && lastView.phases.length > 1 && (
+              <PhaseGraphPanel view={lastView} selected={phase ? String(phase.id) : ""} onSelect={id => {
+                const index = phases.findIndex(item => item.id === id);
+                if (index >= 0) setSelected(index);
+              }} />
+            )}
+            {phase && loop && <LoopPanel phaseId={String(phase.id)} loop={loop} />}
+            {phase && lastView && !loop && <p>Phase {String(phase.id)} is not in the last validated view.</p>}
+          </section>
+
+          {phase && (
+            <PhaseEditor request={request} index={current} loop={loop} modelChoices={modelChoices} models={choices.models}
+              promptChoices={promptChoices} toolChoices={toolChoices} toolsFailure={choices.tools.state === "failed" ? choices.tools.error : undefined}
+              agentsFailure={choices.agents.state === "failed" ? choices.agents.error : undefined} change={change} />
           )}
-          {phase && loop && <LoopPanel phaseId={String(phase.id)} loop={loop} />}
-          {phase && lastView && !loop && <p>Phase {String(phase.id)} is not in the last validated view.</p>}
-        </section>
 
-        {phase && (
-          <PhaseEditor request={request} index={current} loop={loop} modelChoices={modelChoices} models={choices.models}
-            promptChoices={promptChoices} toolChoices={toolChoices} toolsFailure={choices.tools.state === "failed" ? choices.tools.error : undefined}
-            agentsFailure={choices.agents.state === "failed" ? choices.agents.error : undefined} change={change} />
-        )}
+          <BackEdges request={request} index={current} loop={loop} change={change} />
+          <BroughtPrompts request={request} change={change} />
+          <BroughtTools request={request} change={change} />
+          <AgentSettings request={request} change={change} />
 
-        <BackEdges request={request} index={current} loop={loop} change={change} />
-        <BroughtPrompts request={request} change={change} />
-        <BroughtTools request={request} change={change} />
-        <AgentSettings request={request} change={change} />
-
-        <section className="foundry-panel" aria-label="Definition as JSON">
-          <h2>The definition as JSON</h2>
-          <JsonField label="Definition" path="/definition" rows={16} value={request.definition}
-            hint="Settings without a panel (for example metadata) are edited here. Applied when the field loses focus."
-            onChange={value => change(previous => value !== null && typeof value === "object" && !Array.isArray(value)
-              ? { ...previous, definition: value as Record<string, unknown> } : (() => { throw new Error("The definition must be a JSON object"); })())} />
-        </section>
+          <section className="foundry-panel" aria-label="Definition as JSON">
+            <h2>The definition as JSON</h2>
+            <JsonField label="Definition" path="/definition" rows={16} value={request.definition}
+              hint="Settings without a panel (for example metadata) are edited here. Applied when the field loses focus."
+              onChange={value => change(previous => value !== null && typeof value === "object" && !Array.isArray(value)
+                ? { ...previous, definition: value as Record<string, unknown> } : (() => { throw new Error("The definition must be a JSON object"); })())} />
+          </section>
+        </fieldset>
       </div>
     </PlacedIssues.Provider>
   );

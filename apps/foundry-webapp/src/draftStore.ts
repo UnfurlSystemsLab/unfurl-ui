@@ -27,8 +27,13 @@ export type DraftStore = {
   readonly load: (sourceRef: string | null) => KeptDraft | undefined;
   /** Keeps the draft, replacing any earlier one for the same source. */
   readonly keep: (draft: AgentDraft) => void;
-  /** Removes the draft for a source version (after a save, or when the author discards it). */
+  /** Removes the draft for a source version, whatever it holds (the author discards it). */
   readonly discard: (sourceRef: string | null) => void;
+  /**
+   * After a save: removes the kept draft for the saved draft's source only if it is the draft that was saved. A different
+   * kept draft (a newer one, kept by another editor of the same source while the save was in flight) stays.
+   */
+  readonly settle: (saved: AgentDraft) => void;
 };
 
 /** Factory: the store of one tenant's drafts over a storage, with a clock for the kept time. */
@@ -47,7 +52,18 @@ export function createDraftStore(storage: DraftStorage, tenantId: string, now: (
       const stored: StoredDraft = { sourceRef: draft.sourceRef, request: draft.request, updatedAt: now().toISOString() };
       storage.setItem(draftKey(tenantId, draft.sourceRef), JSON.stringify(stored));
     },
-    discard: sourceRef => storage.removeItem(draftKey(tenantId, sourceRef))
+    discard: sourceRef => storage.removeItem(draftKey(tenantId, sourceRef)),
+    settle: saved => {
+      const key = draftKey(tenantId, saved.sourceRef);
+      const text = storage.getItem(key);
+      if (text === null) return;
+      const stored = readStored(text);
+      // The kept request was written by `keep` with JSON.stringify of the editor's request, and parsing keeps key order, so
+      // the same draft compares equal. Any difference, even of key order only, keeps the stored draft: the comparison
+      // errs toward keeping the author's work, never toward removing it.
+      if (stored !== undefined && JSON.stringify(stored.request) !== JSON.stringify(saved.request)) return;
+      storage.removeItem(key);
+    }
   };
 }
 

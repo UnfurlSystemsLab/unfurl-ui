@@ -424,7 +424,7 @@ rules of its own.
   agent's `metadata.contextPolicy`, pass through unchanged.
 - **The draft store** (Repository, Port over the host's `Storage`) keeps one draft per tenant and source in
   `sessionStorage`, under `unfurl.foundry.draft:<tenant>:<sourceRef or "new">`. A draft survives a reload and
-  navigation within the tab, and is removed once it is saved. The lifecycle passes `window.sessionStorage`; tests
+  navigation within the tab, and is removed once it is saved (only if the kept draft is the one saved: 10.6). The lifecycle passes `window.sessionStorage`; tests
   pass an in-memory `Storage`. Opening an editor with a kept draft restores it and says so, with "Discard the draft",
   which reloads it from its source.
 - **A new agent** starts with one phase `main` using the first listed model as `defaultModelRef`, a prompt `main` the
@@ -491,7 +491,14 @@ rules of its own.
 ### 10.6 Save and run
 
 - **Save** posts the draft to `POST /management/agents`. A `201` or `200` removes the draft from the store and opens
-  the saved version. A `400` places its issues as validation does. A `409` (`AGENT_VERSION_EXISTS`,
+  the saved version. A `400` places its issues as validation does.
+- **A save never loses a newer edit:**
+  - While a save or run is in flight, the draft is frozen. Its fields, the run input and Discard are disabled, and
+    the editor refuses any change, so what is saved is what is on the screen.
+  - On success, the store removes the kept draft only if it is the draft that was saved (`DraftStore.settle`). A
+    newer draft, kept by another editor of the same source while the save was in flight (the author navigated away
+    and came back), stays.
+  - An editor that has been left does not navigate when its save answers. A `409` (`AGENT_VERSION_EXISTS`,
   `AGENT_VERSION_DELETED` or `AGENT_DEPLOYED`) keeps the draft, places the issue on the version field, and asks for a
   new version string. Nothing is overwritten.
 - **Run** saves the draft as Save does, then starts the saved version with `POST /management/agents/start`, giving
@@ -507,7 +514,10 @@ rules of its own.
   - the new `FOUNDRY_OPERATIONS` entries found in the recorded `/openapi.json`.
 - **Draft model:** `setAt` and `removeAt` keep unknown keys; a phase rename updates dependencies and edges;
   `issueTarget` picks the longest prefix and falls back to the draft.
-- **Draft store:** keyed by tenant and source, restored after a remount, removed after a save.
+- **Draft store:** keyed by tenant and source, restored after a remount, removed after a save; `settle` keeps a
+  kept draft that differs from the saved one.
+- **Save in flight:** with a delayed create answer, the fields are disabled and a change is refused until it answers;
+  a draft kept by a second editor of the same source during the first editor's save survives that save.
 - **Editor**, replaying the recordings in both identity paths:
   - the validate answer's issues land on the named fields and are all listed;
   - a valid answer redraws the picture;
@@ -521,7 +531,8 @@ rules of its own.
   The secured and open Foundries must bind an `AGENT_DEFINITION_STORE`, and the token needs `foundry.agent.create`.
   On each mount the gate:
   - opens New agent and waits for Foundry's issues on the id, the prompt and the context policy, with Save disabled;
-  - fills those fields until Foundry accepts the draft and the picture is drawn, then saves;
+  - fills those fields until Foundry accepts the draft and the picture is drawn, then saves, holding the create
+    request until it has seen the fields and the run input disabled;
   - edits the saved agent as a new version, reloads, and finds the draft restored;
   - saves a different 1.1.0 directly through Foundry first (another prompt: Foundry answers an identical save as already
     made), so the editor's save meets a real `409`, and checks that the

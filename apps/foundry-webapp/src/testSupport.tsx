@@ -53,8 +53,14 @@ export function recordedRunId(name: string): string {
   return recorded(name).request.path.split("/")[4]!.split("?")[0]!;
 }
 
-/** An answer a test puts in place of the recorded one for a request, or a function deciding it per call. */
-export type ReplayAnswer = { readonly status: number; readonly body: unknown } | ((callIndex: number) => { readonly status: number; readonly body: unknown });
+/** A replayed answer: a status and a body. */
+type ReplayedAnswer = { readonly status: number; readonly body: unknown };
+
+/**
+ * An answer a test puts in place of the recorded one for a request, or a function deciding it per call; the function may
+ * answer later (a promise), so a test can hold a request in flight.
+ */
+export type ReplayAnswer = ReplayedAnswer | ((callIndex: number) => ReplayedAnswer | Promise<ReplayedAnswer>);
 
 /** What a replaying fetch saw. */
 export type Replay = { readonly fetch: FetchLike; readonly sent: { readonly url: string; readonly init: Parameters<FetchLike>[1] }[] };
@@ -69,7 +75,7 @@ export type RecordedDeployment = "secured" | "open" | "slice3:secured" | "slice3
  * one route, the first is replayed; a test that needs another names it in an override.
  */
 export function replayFoundry(deployment: RecordedDeployment, overrides: Readonly<Record<string, ReplayAnswer>> = {}): Replay {
-  const answers = new Map<string, { readonly status: number; readonly body: unknown }>();
+  const answers = new Map<string, ReplayedAnswer>();
   for (const [name, entry] of Object.entries(ALL_RECORDED)) {
     const key = `${entry.request.method} ${entry.request.path}`;
     if (name.startsWith(`${deployment}.`) && entry.status === 200 && !answers.has(key)) answers.set(key, entry);
@@ -82,7 +88,7 @@ export function replayFoundry(deployment: RecordedDeployment, overrides: Readonl
     const index = calls.get(key) ?? 0;
     calls.set(key, index + 1);
     const override = overrides[key];
-    const answer = override === undefined ? answers.get(key) : typeof override === "function" ? override(index) : override;
+    const answer = override === undefined ? answers.get(key) : typeof override === "function" ? await override(index) : override;
     if (!answer) throw new Error(`unrecorded Foundry request: ${key}`);
     return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, statusText: String(answer.status), json: async () => structuredClone(answer.body) };
   };

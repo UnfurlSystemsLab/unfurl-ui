@@ -211,8 +211,23 @@ async function checkEditing(page, root, base, identity, mount) {
   await page.getByText("Foundry accepts this draft.").waitFor();
   await page.getByRole("region", { name: "Picture" }).locator("svg.foundry-flow").first().waitFor();
   assert.equal(await page.locator(".foundry-field-issue").count(), 0, "no field is marked once Foundry accepts the draft");
+  // A save in flight freezes the draft (LLD 10.6): the create request is held until the fields are seen disabled.
+  let releaseSave;
+  const saveHeld = new Promise(resolve => { releaseSave = resolve; });
+  const createRoute = url => url.pathname.endsWith("/management/agents");
+  await page.route(createRoute, async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await saveHeld;
+    return route.fallback();
+  });
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Saving…").waitFor();
+  assert.ok(await field(page, "/definition/id").locator("input").isDisabled(), "the fields are disabled while the save is in flight");
+  assert.ok(await field(page, "/prompts/main").locator("textarea").isDisabled());
+  assert.ok(await page.getByLabel("Run input (JSON)").isDisabled());
+  releaseSave();
   await page.getByRole("heading", { name: `Agent ${id}@1.0.0` }).waitFor();
+  await page.unroute(createRoute);
 
   // A new version of the saved agent; the draft is kept in the tab across a reload.
   await page.getByRole("link", { name: "Edit as a new version", exact: true }).click();
@@ -349,7 +364,8 @@ try {
   console.log("Foundry browser gate passed: hosted (host shell) and standalone (production builds at / and /ops/foundry/) mounts, " +
     "with identity (bearer tokens) and without (banner, caller headers), against real Foundry servers: deep links opened and " +
     "refreshed; Configurator agents, loop and canvas; Console agent and composition runs drawn from checkpoints with the note; " +
-    "agent editing on every mount (issues on their fields, valid picture, save, kept draft across reload, a real save conflict " +
+    "agent editing on every mount (issues on their fields, valid picture, save with the draft frozen while it is in flight, " +
+    "kept draft across reload, a real save conflict " +
     "keeping the draft, save and run); the read-only reason without a store; unmount; and the standalone refusal of oidc " +
     "without a token source.");
 } finally {

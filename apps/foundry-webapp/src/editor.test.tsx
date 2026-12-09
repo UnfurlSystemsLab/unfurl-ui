@@ -59,6 +59,16 @@ function answer(name: string): ReplayAnswer {
   return { status: entry.status, body: entry.body };
 }
 
+/** An answer held back until the test releases it, so a request stays in flight meanwhile. */
+function heldAnswer(held: ReplayAnswer): { readonly answer: ReplayAnswer; readonly release: () => void } {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  return {
+    answer: async index => { await gate; return typeof held === "function" ? held(index) : held; },
+    release
+  };
+}
+
 /** A recorded request body: the draft that was sent. */
 function sentDraft(name: string): FoundryAgentRequest {
   return structuredClone(recorded(name).request.body) as FoundryAgentRequest;
@@ -174,6 +184,54 @@ describe("agent editor: save and run", () => {
     assert.match(textOf(view), /Agent answerer@1\.0\.0/);
     assert.match(textOf(view), /Edit as a new version/);
     await act(async () => { view.unmount(); });
+  });
+
+  it("freezes the draft while a save is in flight, so an edit made then is neither taken nor lost", async () => {
+    const kept = sentDraft("slice3:secured.create");
+    const drafts = keptNewDraft(kept);
+    const held = heldAnswer(answer("slice3:secured.create"));
+    const { view } = await open("slice3:secured", "/configurator/agents/new",
+      { [VALIDATE]: answer("slice3:secured.validate.valid"), [CREATE]: held.answer }, drafts);
+    await afterValidation();
+    await act(async () => { button(view, "Save").props.onClick(); });
+    await settle();
+
+    assert.match(textOf(view), /Saving…/);
+    assert.equal(view.root.find(node => node.props.className === "foundry-editor-fields").props.disabled, true, "every field is disabled");
+    assert.equal(view.root.find(node => node.type === "textarea" && textIn(node.parent!).includes("Run input")).props.disabled, true);
+    assert.equal(button(view, "Save").props.disabled, true);
+    // The guarantee behind the disabled fields: a change that still arrives is refused, and nothing is kept for it.
+    await act(async () => { field(view, "/definition/version").findByType("input").props.onChange({ target: { value: "9.9.9" } }); });
+    assert.equal(field(view, "/definition/version").findByType("input").props.value, "1.0.0");
+    assert.deepEqual(JSON.parse(drafts.getItem(draftKey(TENANT, null))!).request, kept);
+
+    held.release();
+    await settle();
+    assert.match(textOf(view), /Agent answerer@1\.0\.0/);
+    assert.equal(drafts.getItem(draftKey(TENANT, null)), null, "the saved draft is removed");
+    await act(async () => { view.unmount(); });
+  });
+
+  it("keeps a newer draft that another editor kept while the save was in flight", async () => {
+    const drafts = keptNewDraft(sentDraft("slice3:secured.create"));
+    const held = heldAnswer(answer("slice3:secured.create"));
+    const first = await open("slice3:secured", "/configurator/agents/new",
+      { [VALIDATE]: answer("slice3:secured.validate.valid"), [CREATE]: held.answer }, drafts);
+    await afterValidation();
+    await act(async () => { button(first.view, "Save").props.onClick(); });
+    await settle();
+    // The author leaves during the save and opens the same draft again, then edits it.
+    await act(async () => { first.view.unmount(); });
+    const second = await open("slice3:secured", "/configurator/agents/new", {}, drafts);
+    assert.match(textOf(second.view), /Restored the draft kept in this browser tab/);
+    await act(async () => { field(second.view, "/definition/version").findByType("input").props.onChange({ target: { value: "1.1.0" } }); });
+
+    held.release();
+    await settle();
+    const kept = JSON.parse(drafts.getItem(draftKey(TENANT, null)) ?? "null") as { request: FoundryAgentRequest } | null;
+    assert.equal(kept?.request.definition.version, "1.1.0", "the first save did not remove the newer draft");
+    assert.match(textOf(second.view), /New agent/, "the left editor did not navigate");
+    await act(async () => { second.view.unmount(); });
   });
 
   it("runs: saves, starts the saved version with the run input, and opens its run", async () => {

@@ -172,6 +172,23 @@ describe("the draft store", () => {
     assert.equal(storage.entries.size, 0);
   });
 
+  it("settles a save by removing the kept draft only when it is the draft that was saved", () => {
+    const storage = memoryStorage();
+    const store = createDraftStore(storage, "tenant-air");
+    const saved = { sourceRef: "answerer@1.0.0", request: twoPhases() };
+    store.keep(saved);
+    store.settle(saved);
+    assert.equal(storage.entries.size, 0, "the saved draft is removed");
+
+    const newer = { sourceRef: "answerer@1.0.0", request: setAt(twoPhases(), "/definition/version", "1.1.0") };
+    store.keep(newer);
+    store.settle(saved);
+    assert.deepEqual(store.load("answerer@1.0.0")?.draft, newer, "a newer draft stays");
+
+    store.settle({ sourceRef: null, request: twoPhases() });
+    assert.equal(storage.entries.size, 1, "settling a source with nothing kept changes nothing");
+  });
+
   it("removes a stored value that is not a draft rather than half-restoring it", () => {
     const storage = memoryStorage();
     storage.setItem(draftKey("tenant-air", null), "{\"request\":{}}");
