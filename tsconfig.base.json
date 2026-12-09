@@ -9,12 +9,15 @@
       "@unfurl/visual-manifest": ["./packages/visual-manifest/src/index.ts"],
       "@unfurl/fabric-scene-model": ["./packages/fabric-scene-model/src/index.ts"],
       "@unfurl/http-transport": ["./packages/http-transport/src/index.ts"],
+      "@unfurl/foundry-client": ["./packages/foundry-client/src/index.ts"],
       "@unfurl/fabric-validation-client": ["./packages/fabric-validation-client/src/index.ts"],
       "@unfurl/theme-engine": ["./packages/theme-engine/src/index.ts"],
       "@unfurl/three-renderer": ["./packages/three-renderer/src/index.ts"],
       "@unfurl/graph-layout": ["./packages/graph-layout/src/index.ts"],
       "@unfurl/design-system": ["./packages/design-system/src/index.ts"],
-      "@unfurl/fabric-studio-webapp": ["./apps/fabric-studio-webapp/src/index.ts"]
+      "@unfurl/fabric-studio-webapp": ["./apps/fabric-studio-webapp/src/index.ts"],
+      "@unfurl/foundry-webapp": ["./apps/foundry-webapp/src/index.ts"],
+      "@unfurl/foundry-webapp/manifest": ["./apps/foundry-webapp/src/manifest.ts"]
     },
     "strict": true,
     "types": ["node"],

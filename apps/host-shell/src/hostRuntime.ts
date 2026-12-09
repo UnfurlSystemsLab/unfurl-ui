@@ -3,6 +3,8 @@ import type { HostMicroAppContext } from "./microAppProps.js";
 import type { HostCompatibility } from "./compatibility.js";
 import type { HostRegistryInput } from "./registry.js";
 import type { ThemeManifest, ThemePolicy } from "@unfurl/theme-engine";
+// The manifest subpath only: the host reads Foundry's manifest eagerly and loads its lifecycle lazily (MicroAppHost).
+import { foundryWebappManifest } from "@unfurl/foundry-webapp/manifest";
 
 /** Host port: deployment supplies trusted modules and identity, never a route or model payload. */
 export type HostRuntime = {
@@ -26,16 +28,22 @@ export const studioManifest = {
     microAppProps: ">=1.0.0 <2.0.0", eventBus: ">=1.0.0 <2.0.0", themeSystem: ">=1.0.0 <2.0.0", componentContract: "studio@0.1" }
 };
 
-/** Factory: explicit local development is not authenticated production identity. */
-export function localHostRuntime(tenantId: string, apiBaseUrl = "/"): HostRuntime {
+/**
+ * Factory: explicit local development is not authenticated production identity. It registers the bundled webapps (Studio,
+ * and Foundry's Configurator and Console, LLD-foundry-configurator-and-console 9.4) with the permissions their manifests
+ * ask for. Foundry is reached at `foundryBaseUrl`, `/foundry` in development, which the dev server proxies to the Foundry
+ * named by UNFURL_FOUNDRY_URL; with no Foundry there, its screens say the request failed.
+ */
+export function localHostRuntime(tenantId: string, apiBaseUrl = "/", foundryBaseUrl = "/foundry"): HostRuntime {
   return {
-    registry: { manifests: [studioManifest], importMap: { imports: { "@unfurl/fabric-studio-webapp": "bundled:studio" } }, hostCompatibility },
+    registry: { manifests: [studioManifest, foundryWebappManifest], importMap: { imports: {
+      "@unfurl/fabric-studio-webapp": "bundled:studio", [foundryWebappManifest.webapp.importMap.key]: "bundled:foundry" } }, hostCompatibility },
     authentication: "local-development", approvedBundleUrls: [],
     baseTheme: { id: "default", name: "Default", tokens: { background: "#f6f7f9", foreground: "#171717", primary: "#2563eb" } },
     themePolicy: { mode: "host-only" },
-    context: { tenantId, user: { id: "local-development", roles: [], permissions: ["studio.view"] },
+    context: { tenantId, user: { id: "local-development", roles: [], permissions: ["studio.view", ...foundryWebappManifest.webapp.permissions] },
       auth: { getAccessToken: async () => { throw new Error("No authenticated host profile configured"); } },
-      api: { platformBaseUrl: apiBaseUrl, componentBaseUrls: { "fabric-studio": apiBaseUrl } },
+      api: { platformBaseUrl: apiBaseUrl, componentBaseUrls: { "fabric-studio": apiBaseUrl, [foundryWebappManifest.component.id]: foundryBaseUrl } },
       theme: { activeThemeId: "default", mode: "host", tokens: {} },
       eventBus: createInMemoryEventBus()
     }

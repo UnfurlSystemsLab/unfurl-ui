@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Foundry</title>
+    <!-- The deployment that serves this page beside Foundry defines window.unfurlFoundry (FoundryStandaloneConfig) in the
+         foundry-config.js it serves at the page's base path. The path is resolved from the base fixed at build time
+         (%BASE_URL%), never from the current route, so a deep link or a refresh reads the same file (LLD 9.4). -->
+    <script src="%BASE_URL%foundry-config.js"></script>
+  </head>
+  <body>
+    <div id="foundry-root"></div>
+    <script type="module" src="./src/standalonePage.ts"></script>
+  </body>
+</html>

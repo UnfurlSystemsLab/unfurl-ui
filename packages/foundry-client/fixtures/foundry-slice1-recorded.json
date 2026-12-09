@@ -1,0 +1,6019 @@
+{
+  "secured.openapi": {
+    "request": {
+      "method": "GET",
+      "path": "/openapi.json",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "openapi": "3.1.0",
+      "info": {
+        "title": "unfurl-foundry",
+        "version": "0.1.0",
+        "description": "Protected by the composition's identity contract: operations marked with bearerAuth need an OAuth 2.0 bearer token; operations with an empty security list are public.",
+        "x-dcp-component": "urn:unfurl:foundry",
+        "x-dcp-claim-hash": "4ac9a34a27ce2f388f2d7ff19bc8d66eebc487f1ad9f945f6efe6c4607b5c6a3"
+      },
+      "servers": [
+        {
+          "url": "/"
+        }
+      ],
+      "paths": {
+        "/compositions/cancel": {
+          "post": {
+            "operationId": "cancelComposition",
+            "tags": [
+              "compositions"
+            ],
+            "summary": "Cancel a nonterminal composition.",
+            "x-dcp-surface": "composition-management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.composition.cancel",
+            "requestBody": {
+              "$ref": "#/components/requestBodies/foundry-operations.CompositionRun"
+            },
+            "responses": {
+              "200": {
+                "description": "The composition checkpoint.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/foundry-operations.CompositionRunState"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/compositions/query": {
+          "post": {
+            "operationId": "queryComposition",
+            "tags": [
+              "compositions"
+            ],
+            "summary": "Query an exact tenant-scoped composition run.",
+            "x-dcp-surface": "composition-management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.composition.read",
+            "requestBody": {
+              "$ref": "#/components/requestBodies/foundry-operations.CompositionRun"
+            },
+            "responses": {
+              "200": {
+                "description": "The composition checkpoint.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/foundry-operations.CompositionRunState"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/compositions/recover": {
+          "post": {
+            "operationId": "recoverComposition",
+            "tags": [
+              "compositions"
+            ],
+            "summary": "Recover a composition without replaying uncertain in-flight work.",
+            "x-dcp-surface": "composition-management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.composition.recover",
+            "requestBody": {
+              "$ref": "#/components/requestBodies/foundry-operations.CompositionRun"
+            },
+            "responses": {
+              "200": {
+                "description": "The composition checkpoint.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/foundry-operations.CompositionRunState"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/compositions/resume": {
+          "post": {
+            "operationId": "resumeComposition",
+            "tags": [
+              "compositions"
+            ],
+            "summary": "Resume a waiting composition with an explicit signal.",
+            "x-dcp-surface": "composition-management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.composition.resume",
+            "requestBody": {
+              "$ref": "#/components/requestBodies/foundry-operations.CompositionSignal"
+            },
+            "responses": {
+              "200": {
+                "description": "The composition checkpoint.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/foundry-operations.CompositionRunState"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/compositions/start": {
+          "post": {
+            "operationId": "startComposition",
+            "tags": [
+              "compositions"
+            ],
+            "summary": "Start an exact pinned composition.",
+            "x-dcp-surface": "composition-management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.composition.start",
+            "requestBody": {
+              "$ref": "#/components/requestBodies/foundry-operations.CompositionStart"
+            },
+            "responses": {
+              "200": {
+                "description": "The composition checkpoint.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/foundry-operations.CompositionRunState"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/dcp/agent.run": {
+          "post": {
+            "operationId": "dcp.agent.run",
+            "summary": "Run an agent",
+            "tags": [
+              "dcp"
+            ],
+            "x-dcp-capability": "agent.run",
+            "x-dcp-contracts": [
+              "urn:unfurl:fabric:authoring"
+            ],
+            "x-dcp-faults": [
+              "agent.run.failed"
+            ],
+            "x-dcp-operations": {
+              "agent.run": {
+                "request": "#/components/schemas/agent.run.agent.run.envelope",
+                "response": "#/components/schemas/agent.run.agent.run.result",
+                "summary": "Run the named agent (or the default one) with its input and return its terminal result."
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/agent.run.agent.run.envelope"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "The capability's result: a success carrying the operation's output, or a capability fault (success false) carrying a declared fault code.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/agent.run.agent.run.result"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "description": "Malformed envelope, or a body context while the composition has an identity contract."
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "description": "The capability is not registered on this host."
+              },
+              "503": {
+                "description": "The host is not ready."
+              }
+            }
+          }
+        },
+        "/dcp/composition.run": {
+          "post": {
+            "operationId": "dcp.composition.run",
+            "summary": "Run, resume, recover, cancel, or query a pinned multi-agent composition",
+            "tags": [
+              "dcp"
+            ],
+            "x-dcp-capability": "composition.run",
+            "x-dcp-contracts": [
+              "urn:unfurl:foundry:compositions"
+            ],
+            "x-dcp-faults": [
+              "composition.run.failed"
+            ],
+            "x-dcp-operations": {
+              "composition.run": {
+                "request": "#/components/schemas/composition.run.composition.run.envelope",
+                "response": "#/components/schemas/composition.run.composition.run.result",
+                "summary": "Perform input.action (start by default) on a composition run and return its checkpoint."
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/composition.run.composition.run.envelope"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "description": "The capability's result: a success carrying the operation's output, or a capability fault (success false) carrying a declared fault code.",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/composition.run.composition.run.result"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "description": "Malformed envelope, or a body context while the composition has an identity contract."
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "description": "The capability is not registered on this host."
+              },
+              "503": {
+                "description": "The host is not ready."
+              }
+            }
+          }
+        },
+        "/dcp/registrations": {
+          "get": {
+            "operationId": "dcp.registrations",
+            "summary": "What this host has registered right now.",
+            "description": "The DCP registration report (DCP HTTP Binding section 4): the host's identity and claim hash, every capability registered right now with its provider evidence, and the product surfaces this instance serves. It lists contracts only: no inputs, outputs, credentials or caller data.",
+            "tags": [
+              "dcp"
+            ],
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ],
+            "x-dcp-permission": "dcp.registrations.read",
+            "responses": {
+              "200": {
+                "description": "The host's current registration report.",
+                "headers": {
+                  "Cache-Control": {
+                    "description": "Always no-store: the report states the host's registrations at this moment.",
+                    "schema": {
+                      "type": "string",
+                      "const": "no-store"
+                    }
+                  }
+                },
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "$ref": "#/components/schemas/dcp.registrations.report"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks dcp.registrations.read."
+              }
+            }
+          }
+        },
+        "/health": {
+          "get": {
+            "operationId": "foundryHealth",
+            "tags": [
+              "runtime"
+            ],
+            "summary": "Report Foundry service health.",
+            "x-dcp-surface": "health",
+            "x-dcp-access": "public",
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              }
+            },
+            "security": []
+          }
+        },
+        "/health/live": {
+          "get": {
+            "operationId": "foundryLiveness",
+            "tags": [
+              "runtime"
+            ],
+            "summary": "Report process liveness.",
+            "x-dcp-surface": "health",
+            "x-dcp-access": "public",
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              }
+            },
+            "security": []
+          }
+        },
+        "/health/ready": {
+          "get": {
+            "operationId": "foundryReadiness",
+            "tags": [
+              "runtime"
+            ],
+            "summary": "Report readiness: 200 when UP or DEGRADED, 503 when DOWN or draining.",
+            "x-dcp-surface": "health",
+            "x-dcp-access": "public",
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              }
+            },
+            "security": []
+          }
+        },
+        "/management/agents": {
+          "get": {
+            "operationId": "listAgents",
+            "tags": [
+              "management"
+            ],
+            "summary": "Discover deployed and created agent definitions.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.discover",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/cancel": {
+          "post": {
+            "operationId": "cancelAgent",
+            "tags": [
+              "management"
+            ],
+            "summary": "Cancel an agent run.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.cancel",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.RunRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/continue-tool": {
+          "post": {
+            "operationId": "continueAgentTool",
+            "tags": [
+              "management"
+            ],
+            "summary": "Execute the approved original tool attempt at most once.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.resume",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.ToolContinuationRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/recover": {
+          "post": {
+            "operationId": "recoverAgent",
+            "tags": [
+              "management"
+            ],
+            "summary": "Recover an agent run without replay.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.recover",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.RunRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/resume": {
+          "post": {
+            "operationId": "resumeAgent",
+            "tags": [
+              "management"
+            ],
+            "summary": "Resume an agent run state-only.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.resume",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.RunSignalRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/runs/{runId}": {
+          "get": {
+            "operationId": "queryAgentRun",
+            "tags": [
+              "management"
+            ],
+            "summary": "Query a tenant-scoped agent run.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.RunId"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/runs/{runId}/events": {
+          "get": {
+            "operationId": "agentRunEvents",
+            "tags": [
+              "management"
+            ],
+            "summary": "A tenant-scoped agent run's history.",
+            "description": "Without a run-event store the answer is source CHECKPOINT: the run view, counters, and a timeline of checkpoint and external-call entries paged by a stable cursor (LLD-agent-configurator-and-console 8.1).",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.RunId"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.HistoryAfter"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.HistoryLimit"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/start": {
+          "post": {
+            "operationId": "startAgent",
+            "tags": [
+              "management"
+            ],
+            "summary": "Start an exact deployed agent.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.start",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.AgentStartRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/agents/{agentRef}/view": {
+          "get": {
+            "operationId": "viewAgent",
+            "tags": [
+              "management"
+            ],
+            "summary": "An agent version's phase graph and the fixed loop of each phase.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.agent.discover",
+            "parameters": [
+              {
+                "name": "agentRef",
+                "in": "path",
+                "required": true,
+                "description": "An exact id@version.",
+                "schema": {
+                  "type": "string",
+                  "examples": [
+                    "x@1"
+                  ]
+                }
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/approvals": {
+          "get": {
+            "operationId": "listApprovals",
+            "tags": [
+              "management"
+            ],
+            "summary": "List the caller tenant's tool approvals.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.approval.read",
+            "parameters": [
+              {
+                "name": "status",
+                "in": "query",
+                "required": false,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "APPROVED",
+                    "CONSUMED",
+                    "DENIED"
+                  ]
+                }
+              },
+              {
+                "name": "limit",
+                "in": "query",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 500
+                }
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/approvals/resolve": {
+          "post": {
+            "operationId": "resolveApproval",
+            "tags": [
+              "management"
+            ],
+            "summary": "Approve or deny a pending approval.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.approval.resolve",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.ApprovalResolveRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/compositions/runs/{runId}/events": {
+          "get": {
+            "operationId": "compositionRunEvents",
+            "tags": [
+              "management"
+            ],
+            "summary": "A tenant-scoped composition run's history.",
+            "description": "Without a run-event store the answer is source CHECKPOINT: the run view, counters, and a timeline of checkpoint and external-call entries paged by a stable cursor (LLD-agent-configurator-and-console 8.1).",
+            "x-dcp-surface": "composition-views",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.composition.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.RunId"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.HistoryAfter"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.HistoryLimit"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/compositions/{compositionRef}/view": {
+          "get": {
+            "operationId": "viewComposition",
+            "tags": [
+              "management"
+            ],
+            "summary": "A composition version's pattern, tasks and edges.",
+            "x-dcp-surface": "composition-views",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.composition.discover",
+            "parameters": [
+              {
+                "name": "compositionRef",
+                "in": "path",
+                "required": true,
+                "description": "An exact id@version.",
+                "schema": {
+                  "type": "string",
+                  "examples": [
+                    "x@1"
+                  ]
+                }
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/harness/approve": {
+          "post": {
+            "operationId": "approveHarness",
+            "tags": [
+              "management"
+            ],
+            "summary": "Issue a one-time harness approval grant.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.harness.approve",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.HarnessApproveRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/harness/cancel": {
+          "post": {
+            "operationId": "cancelHarness",
+            "tags": [
+              "management"
+            ],
+            "summary": "Cancel a harness run.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.harness.cancel",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.RunRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/harness/continue-tool": {
+          "post": {
+            "operationId": "continueHarnessTool",
+            "tags": [
+              "management"
+            ],
+            "summary": "Continue the harness's waiting child.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.harness.resume",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.HarnessToolContinuationRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/harness/recover": {
+          "post": {
+            "operationId": "recoverHarness",
+            "tags": [
+              "management"
+            ],
+            "summary": "Reconcile an already-saved child observation.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.harness.recover",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.RunRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/harness/resume": {
+          "post": {
+            "operationId": "resumeHarness",
+            "tags": [
+              "management"
+            ],
+            "summary": "Resume a harness wait with a durable signal.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.harness.resume",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.RunSignalRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/harness/runs/{runId}": {
+          "get": {
+            "operationId": "queryHarnessRun",
+            "tags": [
+              "management"
+            ],
+            "summary": "Query a tenant-scoped harness run.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.harness.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.RunId"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/harness/start": {
+          "post": {
+            "operationId": "startHarness",
+            "tags": [
+              "management"
+            ],
+            "summary": "Start the default harness.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.harness.start",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/foundry-operations.HarnessStartRequest"
+                  }
+                }
+              }
+            },
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/health": {
+          "get": {
+            "operationId": "managementHealth",
+            "tags": [
+              "management"
+            ],
+            "summary": "Detailed readiness with sanitized check messages.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.health.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/profile": {
+          "get": {
+            "operationId": "managementProfile",
+            "tags": [
+              "management"
+            ],
+            "summary": "Safe identity of the assembled deployment.",
+            "x-dcp-surface": "management",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.profile.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/providers": {
+          "get": {
+            "operationId": "providerStatus",
+            "tags": [
+              "management"
+            ],
+            "summary": "Caller-tenant provider status.",
+            "x-dcp-surface": "provider-status",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.provider.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/management/tools": {
+          "get": {
+            "operationId": "toolStatus",
+            "tags": [
+              "management"
+            ],
+            "summary": "Safe tool registry diagnostics.",
+            "x-dcp-surface": "tool-registry",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.tool.read",
+            "parameters": [
+              {
+                "$ref": "#/components/parameters/foundry-operations.TenantHeader"
+              },
+              {
+                "$ref": "#/components/parameters/foundry-operations.UserHeader"
+              }
+            ],
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "405": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "409": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "413": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/metrics": {
+          "get": {
+            "operationId": "foundryMetrics",
+            "tags": [
+              "runtime"
+            ],
+            "summary": "Prometheus text exposition of in-process counters.",
+            "x-dcp-surface": "metrics",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.metrics.read",
+            "responses": {
+              "200": {
+                "description": "Counters.",
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/openapi.json": {
+          "get": {
+            "operationId": "foundryOpenApiJson",
+            "tags": [
+              "documentation"
+            ],
+            "summary": "This document, rendered as JSON.",
+            "x-dcp-surface": "documentation",
+            "x-dcp-access": "public",
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              }
+            },
+            "security": []
+          }
+        },
+        "/openapi.yaml": {
+          "get": {
+            "operationId": "foundryOpenApiYaml",
+            "tags": [
+              "documentation"
+            ],
+            "summary": "This document, rendered as YAML.",
+            "x-dcp-surface": "documentation",
+            "x-dcp-access": "public",
+            "responses": {
+              "200": {
+                "description": "The OpenAPI document.",
+                "content": {
+                  "application/yaml": {
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "security": []
+          }
+        },
+        "/status/tools": {
+          "get": {
+            "operationId": "foundryToolStatus",
+            "tags": [
+              "runtime"
+            ],
+            "summary": "Report safe tool registry diagnostics.",
+            "x-dcp-surface": "tool-status",
+            "x-dcp-access": "protected",
+            "x-dcp-permission": "foundry.tool.read",
+            "responses": {
+              "200": {
+                "$ref": "#/components/responses/foundry-operations.Object"
+              },
+              "401": {
+                "description": "Missing or invalid bearer token."
+              },
+              "403": {
+                "description": "The token lacks the required permission."
+              },
+              "503": {
+                "$ref": "#/components/responses/foundry-operations.Unavailable"
+              }
+            },
+            "security": [
+              {
+                "bearerAuth": []
+              }
+            ]
+          }
+        },
+        "/swagger-ui": {
+          "get": {
+            "operationId": "foundrySwaggerUi",
+            "tags": [
+              "documentation"
+            ],
+            "summary": "Swagger UI over this document, served from local assets.",
+            "x-dcp-surface": "documentation",
+            "x-dcp-access": "public",
+            "responses": {
+              "200": {
+                "description": "The Swagger UI page.",
+                "content": {
+                  "text/html": {
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "security": []
+          }
+        },
+        "/swagger-ui/{asset}": {
+          "get": {
+            "operationId": "foundrySwaggerUiAsset",
+            "tags": [
+              "documentation"
+            ],
+            "summary": "One packaged Swagger UI asset.",
+            "x-dcp-surface": "documentation",
+            "x-dcp-access": "public",
+            "parameters": [
+              {
+                "name": "asset",
+                "in": "path",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "The asset.",
+                "content": {
+                  "application/octet-stream": {
+                    "schema": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "400": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              },
+              "404": {
+                "$ref": "#/components/responses/foundry-operations.Error"
+              }
+            },
+            "security": []
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "agent.run.agent.run.envelope": {
+            "type": "object",
+            "required": [
+              "invocation"
+            ],
+            "properties": {
+              "invocation": {
+                "type": "object",
+                "required": [
+                  "contractId",
+                  "operation",
+                  "input"
+                ],
+                "properties": {
+                  "contractId": {
+                    "type": "string",
+                    "enum": [
+                      "urn:unfurl:fabric:authoring"
+                    ]
+                  },
+                  "operation": {
+                    "const": "agent.run"
+                  },
+                  "consumerComponent": {
+                    "type": "string"
+                  },
+                  "providerComponent": {
+                    "type": "string"
+                  },
+                  "input": {
+                    "$ref": "#/components/schemas/agent.run.agent.run.request"
+                  },
+                  "correlationId": {
+                    "type": "string"
+                  },
+                  "traceContext": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "integrityHash": {
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "agent.run.agent.run.request": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "agent.run input (AgentInput)",
+            "description": "The invocation input of Foundry's agent.run operation. agentRef selects a deployed agent; without it the profile's default agent runs. The execution mode may also be set in invocation.metadata.executionMode, which is preferred. Fields not listed here reach the selected agent's own inputSchema, so the object stays open.",
+            "type": "object",
+            "properties": {
+              "agentRef": {
+                "type": "string",
+                "pattern": "^[^@\\s]+@[^@\\s]+$",
+                "description": "The exact <id>@<version> of the deployed agent to run. Foundry removes it before the agent sees its input; a malformed reference is AGENT_REF_INVALID and an unknown one AGENT_NOT_FOUND."
+              },
+              "executionMode": {
+                "$ref": "#/components/schemas/agent.run.agent.run.request/$defs/ExecutionMode",
+                "description": "Optional mode override; invocation.metadata.executionMode is preferred."
+              },
+              "mode": {
+                "$ref": "#/components/schemas/agent.run.agent.run.request/$defs/ExecutionMode",
+                "description": "Alias for executionMode."
+              },
+              "tenantId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "When present, it must equal the caller context's tenant (AGENT_TENANT_MISMATCH otherwise)."
+              },
+              "assemblyId": {
+                "type": "string"
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "userMessage": {
+                "type": "string"
+              },
+              "conversation": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "catalog": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "$defs": {
+              "ExecutionMode": {
+                "type": "string",
+                "enum": [
+                  "simple",
+                  "harness"
+                ]
+              }
+            }
+          },
+          "agent.run.agent.run.response": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "agent.run output",
+            "description": "The output of a successful agent.run result. Its shape follows the served contract's major version: version 2 and later return the provider-neutral AgentTerminalEnvelope; version 1 returns the agent's own output object. A payload schema cannot select on the contract version, so both are documented. A FAILED terminal is never a success: it is returned as a capability fault (success false) with its error code.",
+            "type": "object",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/agent.run.agent.run.response/$defs/AgentTerminalEnvelope"
+              },
+              {
+                "type": "object",
+                "description": "Contract major version 1: the agent's own output object."
+              }
+            ],
+            "$defs": {
+              "AgentTerminalEnvelope": {
+                "type": "object",
+                "description": "Provider-neutral terminal envelope returned by agent.run contract version 2 and later.",
+                "required": [
+                  "status",
+                  "output",
+                  "questions",
+                  "handoff",
+                  "confidence",
+                  "provenance",
+                  "metering",
+                  "metadata"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "COMPLETED",
+                      "WAITING_FOR_USER",
+                      "WAITING_FOR_APPROVAL",
+                      "ESCALATED",
+                      "GAP",
+                      "CANCELLED"
+                    ]
+                  },
+                  "output": {
+                    "type": "object"
+                  },
+                  "questions": {
+                    "type": "array"
+                  },
+                  "handoff": {
+                    "type": "object"
+                  },
+                  "confidence": {
+                    "type": "object"
+                  },
+                  "provenance": {
+                    "type": "object"
+                  },
+                  "error": {
+                    "type": "object",
+                    "description": "Absent on success; present only alongside a non-COMPLETED status that carries one."
+                  },
+                  "metering": {
+                    "type": "object"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "agent.run.agent.run.result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/agent.run.agent.run.success"
+              },
+              {
+                "$ref": "#/components/schemas/dcp.invocation.failure"
+              }
+            ],
+            "x-dcp-operation": "agent.run"
+          },
+          "agent.run.agent.run.success": {
+            "type": "object",
+            "required": [
+              "success",
+              "output"
+            ],
+            "properties": {
+              "success": {
+                "const": true
+              },
+              "output": {
+                "$ref": "#/components/schemas/agent.run.agent.run.response"
+              },
+              "errorCode": {
+                "type": "string"
+              },
+              "errorMessage": {
+                "type": "string"
+              },
+              "metadata": {
+                "type": "object"
+              }
+            }
+          },
+          "composition.run.composition.run.envelope": {
+            "type": "object",
+            "required": [
+              "invocation"
+            ],
+            "properties": {
+              "invocation": {
+                "type": "object",
+                "required": [
+                  "contractId",
+                  "operation",
+                  "input"
+                ],
+                "properties": {
+                  "contractId": {
+                    "type": "string",
+                    "enum": [
+                      "urn:unfurl:foundry:compositions"
+                    ]
+                  },
+                  "operation": {
+                    "const": "composition.run"
+                  },
+                  "consumerComponent": {
+                    "type": "string"
+                  },
+                  "providerComponent": {
+                    "type": "string"
+                  },
+                  "input": {
+                    "$ref": "#/components/schemas/composition.run.composition.run.request"
+                  },
+                  "correlationId": {
+                    "type": "string"
+                  },
+                  "traceContext": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "integrityHash": {
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "composition.run.composition.run.request": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "composition.run input",
+            "description": "The invocation input of Foundry's composition.run operation. input.action selects what happens to a pinned multi-agent composition: start (the default when action is absent), resume, recover, cancel or query. The branches are mutually exclusive on action. Composition execution requires the caller's tenant.",
+            "type": "object",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/composition.run.composition.run.request/$defs/Start"
+              },
+              {
+                "$ref": "#/components/schemas/composition.run.composition.run.request/$defs/Resume"
+              },
+              {
+                "$ref": "#/components/schemas/composition.run.composition.run.request/$defs/RunAction"
+              }
+            ],
+            "$defs": {
+              "Start": {
+                "type": "object",
+                "description": "Start an exact pinned composition with its input.",
+                "required": [
+                  "compositionRef"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "start"
+                  },
+                  "compositionRef": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The exact <id>@<version> of the composition definition to run."
+                  },
+                  "input": {
+                    "type": "object",
+                    "description": "The composition input."
+                  }
+                }
+              },
+              "Resume": {
+                "type": "object",
+                "description": "Resume a waiting composition with an explicit signal.",
+                "required": [
+                  "action",
+                  "runId"
+                ],
+                "properties": {
+                  "action": {
+                    "const": "resume"
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "signal": {
+                    "type": "object",
+                    "description": "The continuation signal the waiting task expects."
+                  }
+                }
+              },
+              "RunAction": {
+                "type": "object",
+                "description": "Recover a composition without replaying uncertain in-flight work, cancel a nonterminal one, or query a tenant-scoped run.",
+                "required": [
+                  "action",
+                  "runId"
+                ],
+                "properties": {
+                  "action": {
+                    "enum": [
+                      "recover",
+                      "cancel",
+                      "query"
+                    ]
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          "composition.run.composition.run.response": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "composition.run output (CompositionRunState)",
+            "description": "The tenant-scoped composition checkpoint every composition.run action returns. Absent values are omitted. Timestamps are epoch seconds with a nanosecond fraction.",
+            "type": "object",
+            "required": [
+              "tenantId",
+              "runId",
+              "compositionId",
+              "compositionVersion",
+              "definitionDigest",
+              "status",
+              "input",
+              "tasks",
+              "output",
+              "createdAt",
+              "updatedAt",
+              "authority"
+            ],
+            "properties": {
+              "tenantId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "compositionId": {
+                "type": "string"
+              },
+              "compositionVersion": {
+                "type": "string"
+              },
+              "definitionDigest": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "RUNNING",
+                  "WAITING",
+                  "COMPLETED",
+                  "FAILED",
+                  "CANCELLED"
+                ]
+              },
+              "input": {
+                "type": "object"
+              },
+              "tasks": {
+                "type": "object",
+                "description": "Each task's checkpoint, keyed by task id.",
+                "additionalProperties": {
+                  "type": "object"
+                }
+              },
+              "output": {
+                "type": "object"
+              },
+              "errorCode": {
+                "type": "string"
+              },
+              "errorMessage": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "number"
+              },
+              "updatedAt": {
+                "type": "number"
+              },
+              "authority": {
+                "type": "object",
+                "description": "The authority the run was started under."
+              }
+            }
+          },
+          "composition.run.composition.run.result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/composition.run.composition.run.success"
+              },
+              {
+                "$ref": "#/components/schemas/dcp.invocation.failure"
+              }
+            ],
+            "x-dcp-operation": "composition.run"
+          },
+          "composition.run.composition.run.success": {
+            "type": "object",
+            "required": [
+              "success",
+              "output"
+            ],
+            "properties": {
+              "success": {
+                "const": true
+              },
+              "output": {
+                "$ref": "#/components/schemas/composition.run.composition.run.response"
+              },
+              "errorCode": {
+                "type": "string"
+              },
+              "errorMessage": {
+                "type": "string"
+              },
+              "metadata": {
+                "type": "object"
+              }
+            }
+          },
+          "dcp.invocation.failure": {
+            "type": "object",
+            "description": "A capability fault. errorCode is a declared fault code (x-dcp-faults) or a host failure code; output is any object, normally {}.",
+            "required": [
+              "success",
+              "errorCode"
+            ],
+            "properties": {
+              "success": {
+                "const": false
+              },
+              "errorCode": {
+                "type": "string"
+              },
+              "errorMessage": {
+                "type": "string"
+              },
+              "output": {
+                "type": "object"
+              },
+              "metadata": {
+                "type": "object"
+              }
+            }
+          },
+          "dcp.registrations.report": {
+            "type": "object",
+            "description": "What a DCP HTTP host has registered right now (DCP HTTP Binding section 4).",
+            "required": [
+              "component_uri",
+              "component_version",
+              "claim_hash",
+              "observed_at",
+              "registrations",
+              "served_surfaces"
+            ],
+            "properties": {
+              "component_uri": {
+                "type": "string",
+                "format": "uri"
+              },
+              "component_version": {
+                "type": "string"
+              },
+              "claim_hash": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "observed_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "registrations": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "contract_id",
+                    "contract_version",
+                    "capability",
+                    "provider_claim_uri",
+                    "provider_claim_version",
+                    "provider_claim_hash",
+                    "surface"
+                  ],
+                  "properties": {
+                    "contract_id": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "contract_version": {
+                      "type": "string"
+                    },
+                    "capability": {
+                      "type": "string"
+                    },
+                    "provider_claim_uri": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "provider_claim_version": {
+                      "type": "string"
+                    },
+                    "provider_claim_hash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "surface": {
+                      "enum": [
+                        "http",
+                        "hosted_in_process"
+                      ]
+                    },
+                    "path": {
+                      "type": "string",
+                      "pattern": "^/dcp/.+$"
+                    }
+                  },
+                  "if": {
+                    "properties": {
+                      "surface": {
+                        "const": "http"
+                      }
+                    }
+                  },
+                  "then": {
+                    "required": [
+                      "path"
+                    ]
+                  }
+                }
+              },
+              "served_surfaces": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "foundry-operations.AgentCreateRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "definition"
+            ],
+            "properties": {
+              "definition": {
+                "type": "object",
+                "description": "The agent definition to store for the caller tenant."
+              },
+              "prompts": {
+                "type": "object",
+                "description": "Prompt templates by reference.",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "endpoint"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "endpoint": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Must be under a base address in metadata.server.toolEndpoints."
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "timeoutSeconds": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "protectedService": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "The claim URI of the protected service the tool calls."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "foundry-operations.AgentRunEnvelope": {
+            "type": "object",
+            "description": "The DCP request envelope of agent.run (see POST /dcp/agent.run for its typed input and output).",
+            "required": [
+              "invocation"
+            ],
+            "properties": {
+              "invocation": {
+                "type": "object"
+              },
+              "context": {
+                "type": "object",
+                "description": "Accepted only without identity; with identity the token is the context."
+              }
+            }
+          },
+          "foundry-operations.AgentStartRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "agentRef"
+            ],
+            "properties": {
+              "agentRef": {
+                "type": "string",
+                "pattern": "^[^@\\s]+@[^@\\s]+$",
+                "description": "The exact <id>@<version> of a deployed or created agent.",
+                "examples": [
+                  "assistant@1.0.0"
+                ]
+              },
+              "input": {
+                "type": "object"
+              }
+            }
+          },
+          "foundry-operations.AgentWorkView": {
+            "type": "object",
+            "required": [
+              "workId",
+              "tenantId",
+              "status",
+              "claims",
+              "maxAttempts"
+            ],
+            "properties": {
+              "workId": {
+                "type": "string"
+              },
+              "tenantId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "READY",
+                  "RUNNING",
+                  "COMPLETED",
+                  "OUTCOME_UNKNOWN",
+                  "FAILED",
+                  "CANCELLED"
+                ]
+              },
+              "claims": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "maxAttempts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "outcomeCode": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "runId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "submittedAt": {
+                "type": "number",
+                "description": "Epoch seconds with nanosecond fraction."
+              },
+              "updatedAt": {
+                "type": "number",
+                "description": "Epoch seconds with nanosecond fraction."
+              },
+              "result": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "The recorded agent.run result; present only when COMPLETED."
+              }
+            }
+          },
+          "foundry-operations.ApprovalResolveRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "approvalId",
+              "decision"
+            ],
+            "properties": {
+              "approvalId": {
+                "type": "string"
+              },
+              "decision": {
+                "type": "string",
+                "enum": [
+                  "APPROVE",
+                  "DENY"
+                ]
+              }
+            }
+          },
+          "foundry-operations.CompositionRunRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "context": {
+                "type": "object",
+                "description": "Accepted only without identity."
+              }
+            }
+          },
+          "foundry-operations.CompositionRunState": {
+            "type": "object",
+            "description": "Immutable tenant-scoped composition checkpoint (the same shape composition.run returns)."
+          },
+          "foundry-operations.CompositionSignalRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "signal": {
+                "type": "object"
+              },
+              "context": {
+                "type": "object",
+                "description": "Accepted only without identity."
+              }
+            }
+          },
+          "foundry-operations.CompositionStartRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "compositionRef"
+            ],
+            "properties": {
+              "compositionRef": {
+                "type": "string"
+              },
+              "input": {
+                "type": "object"
+              },
+              "context": {
+                "type": "object",
+                "description": "Accepted only without identity."
+              }
+            }
+          },
+          "foundry-operations.Error": {
+            "type": "object",
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "error": {
+                "type": "string"
+              },
+              "code": {
+                "type": "string"
+              }
+            }
+          },
+          "foundry-operations.HarnessApproveRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId",
+              "waitRef"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "waitRef": {
+                "type": "string"
+              }
+            }
+          },
+          "foundry-operations.HarnessStartRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "input": {
+                "type": "object"
+              }
+            }
+          },
+          "foundry-operations.HarnessToolContinuationRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "harnessRunId",
+              "runId",
+              "phaseId",
+              "toolCallId",
+              "approvalId"
+            ],
+            "properties": {
+              "harnessRunId": {
+                "type": "string"
+              },
+              "runId": {
+                "type": "string"
+              },
+              "phaseId": {
+                "type": "string"
+              },
+              "toolCallId": {
+                "type": "string"
+              },
+              "approvalId": {
+                "type": "string"
+              }
+            }
+          },
+          "foundry-operations.Object": {
+            "type": "object"
+          },
+          "foundry-operations.RagDeleteRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "collection",
+              "documentId"
+            ],
+            "properties": {
+              "collection": {
+                "type": "string"
+              },
+              "documentId": {
+                "type": "string"
+              }
+            }
+          },
+          "foundry-operations.RagIngestRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "collection",
+              "documents"
+            ],
+            "properties": {
+              "collection": {
+                "type": "string"
+              },
+              "documents": {
+                "type": "array",
+                "maxItems": 256,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "documentId",
+                    "text"
+                  ],
+                  "properties": {
+                    "documentId": {
+                      "type": "string"
+                    },
+                    "uri": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "metadata": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "foundry-operations.RagQueryRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "collection",
+              "query",
+              "topK"
+            ],
+            "properties": {
+              "collection": {
+                "type": "string"
+              },
+              "query": {
+                "type": "string"
+              },
+              "topK": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "filters": {
+                "type": "object"
+              }
+            }
+          },
+          "foundry-operations.RunRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              }
+            }
+          },
+          "foundry-operations.RunSignalRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "signal": {
+                "type": "object"
+              }
+            }
+          },
+          "foundry-operations.RuntimeStreamEvent": {
+            "type": "object",
+            "description": "Redacted, non-authoritative run progress event; data carries only allow-listed identifiers, statuses, codes, counts and model token text.",
+            "required": [
+              "runId",
+              "sequence",
+              "type",
+              "occurredAt"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "sequence": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "RUN_STARTED",
+                  "TOKEN_DELTA",
+                  "PHASE_CHANGED",
+                  "TOOL_CHANGED",
+                  "WAITING",
+                  "COST_CHANGED",
+                  "TERMINAL",
+                  "GAP"
+                ]
+              },
+              "occurredAt": {
+                "type": "number",
+                "description": "Epoch seconds with nanosecond fraction."
+              },
+              "data": {
+                "type": "object"
+              },
+              "metadata": {
+                "type": "object"
+              }
+            }
+          },
+          "foundry-operations.ToolContinuationRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runId",
+              "phaseId",
+              "toolCallId",
+              "approvalId"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "phaseId": {
+                "type": "string"
+              },
+              "toolCallId": {
+                "type": "string"
+              },
+              "approvalId": {
+                "type": "string"
+              }
+            }
+          },
+          "foundry-operations.UsageEntriesRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "limit"
+            ],
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "agentRef": {
+                "type": "string"
+              },
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000
+              }
+            }
+          },
+          "foundry-operations.UsageExportRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "foundry-operations.UsageRollupRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "to": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "groupBy": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "AGENT",
+                    "MODEL",
+                    "PROVIDER",
+                    "COMPOSITION",
+                    "CONTRACT",
+                    "RUN"
+                  ]
+                }
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "provider",
+                  "composition-task"
+                ]
+              }
+            }
+          }
+        },
+        "parameters": {
+          "foundry-operations.HistoryAfter": {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The previous page's nextCursor; absent for the first page.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "foundry-operations.HistoryLimit": {
+            "name": "limit",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          "foundry-operations.RunId": {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          "foundry-operations.TenantHeader": {
+            "name": "X-Unfurl-Tenant",
+            "in": "header",
+            "required": false,
+            "description": "The caller's tenant. Required on management routes without identity (400 TENANT_REQUIRED); with identity the token names the caller.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "foundry-operations.UserHeader": {
+            "name": "X-Unfurl-User",
+            "in": "header",
+            "required": false,
+            "description": "The caller's user. Required on management routes without identity (400 TENANT_REQUIRED); with identity the token names the caller.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "requestBodies": {
+          "foundry-operations.CompositionRun": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/foundry-operations.CompositionRunRequest"
+                }
+              }
+            }
+          },
+          "foundry-operations.CompositionSignal": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/foundry-operations.CompositionSignalRequest"
+                }
+              }
+            }
+          },
+          "foundry-operations.CompositionStart": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/foundry-operations.CompositionStartRequest"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "foundry-operations.Error": {
+            "description": "A refusal or failure: {error, code}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/foundry-operations.Error"
+                }
+              }
+            }
+          },
+          "foundry-operations.Object": {
+            "description": "A JSON object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/foundry-operations.Object"
+                }
+              }
+            }
+          },
+          "foundry-operations.Unavailable": {
+            "description": "The server is draining, or governance (audit) is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/foundry-operations.Error"
+                }
+              }
+            }
+          }
+        },
+        "securitySchemes": {
+          "bearerAuth": {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT"
+          }
+        }
+      }
+    }
+  },
+  "secured.profile": {
+    "request": {
+      "method": "GET",
+      "path": "/management/profile",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "id": "secured-durable",
+      "version": "1.0.0",
+      "engine": "DURABLE",
+      "servedCapabilities": [
+        "agent.run",
+        "composition.run"
+      ],
+      "bindings": [
+        {
+          "kind": "SECRET_RESOLVER",
+          "name": "external-secrets",
+          "adapter": "mounted-directory-secrets"
+        },
+        {
+          "kind": "AGENT_RUN_STORE",
+          "name": "agent-runs",
+          "adapter": "file-agent-run-store"
+        },
+        {
+          "kind": "HARNESS_RUN_STORE",
+          "name": "harness-runs",
+          "adapter": "file-harness-run-store"
+        },
+        {
+          "kind": "EXTERNAL_CALL_JOURNAL",
+          "name": "external-calls",
+          "adapter": "file-external-call-journal"
+        },
+        {
+          "kind": "COMPOSITION_RUN_STORE",
+          "name": "composition-runs",
+          "adapter": "file-composition-run-store"
+        },
+        {
+          "kind": "CONTEXT_CHECKPOINT_STORE",
+          "name": "context-checkpoints",
+          "adapter": "file-context-checkpoint-store"
+        },
+        {
+          "kind": "APPROVAL_STORE",
+          "name": "tool-approvals",
+          "adapter": "file-tool-approval-store"
+        },
+        {
+          "kind": "PROVIDER_REGISTRY",
+          "name": "providers",
+          "adapter": "credential-reference-provider-registry"
+        },
+        {
+          "kind": "TOOL_REGISTRY",
+          "name": "deployment-tools",
+          "adapter": "deployment-tool-registry"
+        },
+        {
+          "kind": "SKILL_REGISTRY",
+          "name": "deployment-skills",
+          "adapter": "deployment-skill-registry"
+        },
+        {
+          "kind": "PROMPT_TEMPLATE_REGISTRY",
+          "name": "deployment-prompts",
+          "adapter": "directory-prompt-templates"
+        },
+        {
+          "kind": "AGENT_DEFINITION_REGISTRY",
+          "name": "deployment-agents",
+          "adapter": "directory-agent-definitions"
+        },
+        {
+          "kind": "COMPOSITION_DEFINITION_REGISTRY",
+          "name": "deployment-compositions",
+          "adapter": "directory-composition-definitions"
+        },
+        {
+          "kind": "POLICY_CHAIN",
+          "name": "default-tool-policy",
+          "adapter": "default-tool-policy-chain"
+        },
+        {
+          "kind": "CONTEXT_RESOURCE_PROVIDER",
+          "name": "no-external-resources",
+          "adapter": "deny-all-context-resources"
+        },
+        {
+          "kind": "CONTEXT_SELECTOR",
+          "name": "deterministic",
+          "adapter": "deterministic-context-selector"
+        },
+        {
+          "kind": "EVENT_SINK",
+          "name": "runtime-events",
+          "adapter": "noop-event-sink"
+        },
+        {
+          "kind": "PERMISSION_BRIDGE",
+          "name": "tool-permissions",
+          "adapter": "execution-context-permissions"
+        },
+        {
+          "kind": "AGENT_EVENT_SINK",
+          "name": "engine-events",
+          "adapter": "noop-agent-event-sink"
+        },
+        {
+          "kind": "IDENTITY",
+          "name": "request-identity",
+          "adapter": "signed-jwt-identity"
+        },
+        {
+          "kind": "POLICY_EVALUATOR",
+          "name": "operation-policy",
+          "adapter": "execution-context-permissions-policy"
+        },
+        {
+          "kind": "AUDIT",
+          "name": "operation-audit",
+          "adapter": "structured-log-audit"
+        },
+        {
+          "kind": "TELEMETRY",
+          "name": "operation-trace",
+          "adapter": "structured-log-trace"
+        },
+        {
+          "kind": "METRICS",
+          "name": "operation-metrics",
+          "adapter": "in-process-metrics"
+        }
+      ],
+      "authentication": "required",
+      "routes": [
+        "GET /health",
+        "GET /health/live",
+        "GET /health/ready",
+        "GET /openapi.json",
+        "GET /openapi.yaml",
+        "GET /dcp/registrations",
+        "GET /swagger-ui",
+        "GET /swagger-ui/*",
+        "POST /dcp/agent.run",
+        "POST /dcp/composition.run",
+        "POST /compositions/start",
+        "POST /compositions/resume",
+        "POST /compositions/recover",
+        "POST /compositions/cancel",
+        "POST /compositions/query",
+        "GET /status/tools",
+        "GET /metrics",
+        "GET /management/agents",
+        "POST /management/agents/start",
+        "POST /management/agents/resume",
+        "POST /management/agents/continue-tool",
+        "POST /management/agents/recover",
+        "POST /management/agents/cancel",
+        "GET /management/agents/runs/*",
+        "GET /management/agents/*",
+        "POST /management/harness/start",
+        "POST /management/harness/resume",
+        "POST /management/harness/approve",
+        "POST /management/harness/continue-tool",
+        "POST /management/harness/recover",
+        "POST /management/harness/cancel",
+        "GET /management/harness/runs/*",
+        "GET /management/approvals",
+        "POST /management/approvals/resolve",
+        "GET /management/health",
+        "GET /management/profile",
+        "GET /management/providers",
+        "GET /management/tools",
+        "GET /management/compositions/*",
+        "GET /management/compositions/runs/*"
+      ]
+    }
+  },
+  "secured.agents": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": [
+      {
+        "id": "air-agent",
+        "version": "1.0.0",
+        "definitionDigest": "1b4199d510beab62d9322a7aa05bad25320942e316365bff2d6e677a8b379dfa",
+        "defaultAgent": true,
+        "phases": [
+          "reply"
+        ],
+        "executionModes": [
+          "simple"
+        ],
+        "toolRefs": [],
+        "source": "deployment"
+      },
+      {
+        "id": "fabric-authoring",
+        "version": "1.0.0",
+        "definitionDigest": "6c75c4b1b6e1f0940c1a98a615ee6db8567924eaf65765de2cb5b87a0dff67fb",
+        "defaultAgent": false,
+        "phases": [
+          "route-request",
+          "propose-needs",
+          "propose-composition"
+        ],
+        "executionModes": [
+          "simple",
+          "harness"
+        ],
+        "toolRefs": [
+          "fabric.catalog-query",
+          "fabric.file-list",
+          "fabric.session-history",
+          "fabric.needs-emitter",
+          "fabric.intent-emitter"
+        ],
+        "source": "deployment"
+      }
+    ]
+  },
+  "secured.agentView": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/air-agent%401.0.0/view",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "agentRef": "air-agent@1.0.0",
+      "digest": "1b4199d510beab62d9322a7aa05bad25320942e316365bff2d6e677a8b379dfa",
+      "source": "deployment",
+      "phases": [
+        {
+          "id": "reply",
+          "dependencies": [],
+          "edges": []
+        }
+      ],
+      "loops": {
+        "reply": {
+          "loopShapeVersion": 1,
+          "stages": [
+            {
+              "id": "input-policy",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Input policy: no input-policy component in this composition",
+              "summary": "policies: none"
+            },
+            {
+              "id": "build-context",
+              "configured": true,
+              "available": false,
+              "unavailableReason": "RAG: no retriever in this composition",
+              "summary": "prompt: air-agent; rag: none; skills: 0; agent skills: 0; input: 1 fields"
+            },
+            {
+              "id": "reason",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "model: air-primary"
+            },
+            {
+              "id": "tool-policy",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: 0, 0 need approval"
+            },
+            {
+              "id": "tool-execution",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: none"
+            },
+            {
+              "id": "sanitise",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "interceptors: none"
+            },
+            {
+              "id": "output-validation",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "schema: none; validator: none; corrections: 0"
+            },
+            {
+              "id": "budget",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Tenant budgets: no cost store in this composition",
+              "summary": "ceilings: none"
+            },
+            {
+              "id": "release",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "output: 0 fields"
+            },
+            {
+              "id": "safe-failure",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "always on"
+            }
+          ],
+          "backEdges": []
+        }
+      }
+    }
+  },
+  "secured.agentView.fabricAuthoring": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/fabric-authoring%401.0.0/view",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "agentRef": "fabric-authoring@1.0.0",
+      "digest": "6c75c4b1b6e1f0940c1a98a615ee6db8567924eaf65765de2cb5b87a0dff67fb",
+      "source": "deployment",
+      "phases": [
+        {
+          "id": "route-request",
+          "dependencies": [],
+          "edges": [
+            {
+              "to": "propose-needs",
+              "when": "$.phases.route-request.output.kind == 'continue'"
+            }
+          ]
+        },
+        {
+          "id": "propose-needs",
+          "dependencies": [],
+          "edges": [
+            {
+              "to": "propose-composition",
+              "when": null
+            }
+          ]
+        },
+        {
+          "id": "propose-composition",
+          "dependencies": [],
+          "edges": []
+        }
+      ],
+      "loops": {
+        "route-request": {
+          "loopShapeVersion": 1,
+          "stages": [
+            {
+              "id": "input-policy",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Input policy: no input-policy component in this composition",
+              "summary": "policies: none"
+            },
+            {
+              "id": "build-context",
+              "configured": true,
+              "available": false,
+              "unavailableReason": "RAG: no retriever in this composition",
+              "summary": "prompt: fabric-authoring; rag: none; skills: 0; agent skills: 1; input: 20 fields"
+            },
+            {
+              "id": "reason",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "model: customer-configured"
+            },
+            {
+              "id": "tool-policy",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: 3, 0 need approval"
+            },
+            {
+              "id": "tool-execution",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: fabric.catalog-query, fabric.file-list, fabric.session-history"
+            },
+            {
+              "id": "sanitise",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "interceptors: none"
+            },
+            {
+              "id": "output-validation",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "schema: none; validator: none; corrections: 0"
+            },
+            {
+              "id": "budget",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Tenant budgets: no cost store in this composition",
+              "summary": "ceilings: none"
+            },
+            {
+              "id": "release",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "output: 0 fields"
+            },
+            {
+              "id": "safe-failure",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "always on"
+            }
+          ],
+          "backEdges": [
+            {
+              "id": "tool-round",
+              "from": "tool-execution",
+              "to": "reason",
+              "limit": {
+                "maxToolIterations": 2
+              }
+            },
+            {
+              "id": "turn",
+              "from": "release",
+              "to": "build-context",
+              "limit": {
+                "maxTurns": 4,
+                "maxDurationMillis": 0,
+                "scope": "HARNESS"
+              }
+            }
+          ]
+        },
+        "propose-needs": {
+          "loopShapeVersion": 1,
+          "stages": [
+            {
+              "id": "input-policy",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Input policy: no input-policy component in this composition",
+              "summary": "policies: none"
+            },
+            {
+              "id": "build-context",
+              "configured": true,
+              "available": false,
+              "unavailableReason": "RAG: no retriever in this composition",
+              "summary": "prompt: fabric-authoring; rag: none; skills: 0; agent skills: 1; input: 19 fields"
+            },
+            {
+              "id": "reason",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "model: customer-configured"
+            },
+            {
+              "id": "tool-policy",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: 2, 0 need approval"
+            },
+            {
+              "id": "tool-execution",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: fabric.catalog-query, fabric.needs-emitter"
+            },
+            {
+              "id": "sanitise",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "interceptors: none"
+            },
+            {
+              "id": "output-validation",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "schema: none; validator: none; corrections: 0"
+            },
+            {
+              "id": "budget",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Tenant budgets: no cost store in this composition",
+              "summary": "ceilings: none"
+            },
+            {
+              "id": "release",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "output: 0 fields"
+            },
+            {
+              "id": "safe-failure",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "always on"
+            }
+          ],
+          "backEdges": [
+            {
+              "id": "tool-round",
+              "from": "tool-execution",
+              "to": "reason",
+              "limit": {
+                "maxToolIterations": 2
+              }
+            },
+            {
+              "id": "turn",
+              "from": "release",
+              "to": "build-context",
+              "limit": {
+                "maxTurns": 4,
+                "maxDurationMillis": 0,
+                "scope": "HARNESS"
+              }
+            }
+          ]
+        },
+        "propose-composition": {
+          "loopShapeVersion": 1,
+          "stages": [
+            {
+              "id": "input-policy",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Input policy: no input-policy component in this composition",
+              "summary": "policies: none"
+            },
+            {
+              "id": "build-context",
+              "configured": true,
+              "available": false,
+              "unavailableReason": "RAG: no retriever in this composition",
+              "summary": "prompt: fabric-authoring; rag: none; skills: 0; agent skills: 1; input: 19 fields"
+            },
+            {
+              "id": "reason",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "model: customer-configured"
+            },
+            {
+              "id": "tool-policy",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: 1, 0 need approval"
+            },
+            {
+              "id": "tool-execution",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: fabric.intent-emitter"
+            },
+            {
+              "id": "sanitise",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "interceptors: none"
+            },
+            {
+              "id": "output-validation",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "schema: none; validator: none; corrections: 0"
+            },
+            {
+              "id": "budget",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Tenant budgets: no cost store in this composition",
+              "summary": "ceilings: none"
+            },
+            {
+              "id": "release",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "output: 0 fields"
+            },
+            {
+              "id": "safe-failure",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "always on"
+            }
+          ],
+          "backEdges": [
+            {
+              "id": "tool-round",
+              "from": "tool-execution",
+              "to": "reason",
+              "limit": {
+                "maxToolIterations": 1
+              }
+            },
+            {
+              "id": "turn",
+              "from": "release",
+              "to": "build-context",
+              "limit": {
+                "maxTurns": 4,
+                "maxDurationMillis": 0,
+                "scope": "HARNESS"
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  "secured.compositionView": {
+    "request": {
+      "method": "GET",
+      "path": "/management/compositions/air-review%401.0.0/view",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "ref": "air-review@1.0.0",
+      "digest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+      "source": "deployment",
+      "pattern": "GRAPH",
+      "tasks": [
+        {
+          "id": "draft",
+          "agentRef": "air-agent@1.0.0"
+        },
+        {
+          "id": "check",
+          "agentRef": "air-agent@1.0.0"
+        }
+      ],
+      "edges": [
+        {
+          "from": "draft",
+          "to": "check",
+          "kind": "FLOW",
+          "when": null
+        }
+      ],
+      "routing": null,
+      "handoff": null,
+      "workers": []
+    }
+  },
+  "secured.agentStart": {
+    "request": {
+      "method": "POST",
+      "path": "/management/agents/start",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "tenantId": "tenant-air",
+      "runId": "b088ac4e-3136-47c2-bec0-7448edcc695b",
+      "agentId": "air-agent",
+      "agentVersion": "1.0.0",
+      "status": "COMPLETED",
+      "errorCode": null,
+      "errorMessage": null,
+      "createdAt": 1796755543.050754,
+      "updatedAt": 1796755543.2658663,
+      "phases": [
+        {
+          "phaseId": "reply",
+          "status": "COMPLETED",
+          "errorCode": null,
+          "startedAt": 1796755543.0678174,
+          "completedAt": 1796755543.2136617,
+          "toolWait": null
+        }
+      ],
+      "cost": {
+        "promptTokens": 10,
+        "completionTokens": 5,
+        "estimatedCostUsd": 0
+      },
+      "output": {
+        "kind": "result",
+        "json": {
+          "kind": "result",
+          "assistantMessage": "air-gapped"
+        },
+        "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+        "assistantMessage": "air-gapped"
+      }
+    }
+  },
+  "secured.agentRun": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/runs/b088ac4e-3136-47c2-bec0-7448edcc695b",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "tenantId": "tenant-air",
+      "runId": "b088ac4e-3136-47c2-bec0-7448edcc695b",
+      "agentId": "air-agent",
+      "agentVersion": "1.0.0",
+      "status": "COMPLETED",
+      "errorCode": null,
+      "errorMessage": null,
+      "createdAt": 1796755543.050754,
+      "updatedAt": 1796755543.2658663,
+      "phases": [
+        {
+          "phaseId": "reply",
+          "status": "COMPLETED",
+          "errorCode": null,
+          "startedAt": 1796755543.0678174,
+          "completedAt": 1796755543.2136617,
+          "toolWait": null
+        }
+      ],
+      "cost": {
+        "promptTokens": 10,
+        "completionTokens": 5,
+        "estimatedCostUsd": 0
+      },
+      "output": {
+        "kind": "result",
+        "json": {
+          "kind": "result",
+          "assistantMessage": "air-gapped"
+        },
+        "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+        "assistantMessage": "air-gapped"
+      }
+    }
+  },
+  "secured.agentHistory": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/runs/b088ac4e-3136-47c2-bec0-7448edcc695b/events?limit=200",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "source": "CHECKPOINT",
+      "completeness": null,
+      "details": [],
+      "run": {
+        "runId": "b088ac4e-3136-47c2-bec0-7448edcc695b",
+        "agentRef": "air-agent@1.0.0",
+        "status": "COMPLETED",
+        "errorCode": null,
+        "errorMessage": null,
+        "createdAt": 1796755543.050754,
+        "updatedAt": 1796755543.2658663,
+        "phases": [
+          {
+            "phaseId": "reply",
+            "status": "COMPLETED",
+            "errorCode": null,
+            "startedAt": 1796755543.0678174,
+            "completedAt": 1796755543.2136617,
+            "toolWait": null
+          }
+        ],
+        "cost": {
+          "promptTokens": 10,
+          "completionTokens": 5,
+          "estimatedCostUsd": 0
+        }
+      },
+      "counters": {
+        "checkpoints": 6,
+        "calls": {
+          "PROVIDER": 1
+        },
+        "callOutcomes": {
+          "COMPLETED": 1
+        }
+      },
+      "timeline": [
+        {
+          "type": "CHECKPOINT",
+          "sequence": 0,
+          "at": 1796755543.050754,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 1,
+          "at": 1796755543.050754,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 2,
+          "at": 1796755543.050754,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 3,
+          "at": 1796755543.050754,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CALL",
+          "callId": "f91b2b9a-8b57-4c37-a413-455a7ab66d32",
+          "kind": "PROVIDER",
+          "bindingRef": "air-primary",
+          "status": "COMPLETED",
+          "failureCode": null,
+          "at": 1796755543.1165807,
+          "updatedAt": 1796755543.1285796
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 4,
+          "at": 1796755543.2136617,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 5,
+          "at": 1796755543.2658663,
+          "status": "COMPLETED",
+          "items": [
+            {
+              "id": "reply",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  "secured.agentHistory.page1": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/runs/b088ac4e-3136-47c2-bec0-7448edcc695b/events?limit=1",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "source": "CHECKPOINT",
+      "completeness": null,
+      "details": [],
+      "run": {
+        "runId": "b088ac4e-3136-47c2-bec0-7448edcc695b",
+        "agentRef": "air-agent@1.0.0",
+        "status": "COMPLETED",
+        "errorCode": null,
+        "errorMessage": null,
+        "createdAt": 1796755543.050754,
+        "updatedAt": 1796755543.2658663,
+        "phases": [
+          {
+            "phaseId": "reply",
+            "status": "COMPLETED",
+            "errorCode": null,
+            "startedAt": 1796755543.0678174,
+            "completedAt": 1796755543.2136617,
+            "toolWait": null
+          }
+        ],
+        "cost": {
+          "promptTokens": 10,
+          "completionTokens": 5,
+          "estimatedCostUsd": 0
+        }
+      },
+      "counters": {
+        "checkpoints": 6,
+        "calls": {
+          "PROVIDER": 1
+        },
+        "callOutcomes": {
+          "COMPLETED": 1
+        }
+      },
+      "timeline": [
+        {
+          "type": "CHECKPOINT",
+          "sequence": 0,
+          "at": 1796755543.050754,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        }
+      ],
+      "nextCursor": "MjAyNi0xMi0wOFQxODo0NTo0My4wNTA3NTQxMDBaCkNIRUNLUE9JTlQKMDAwMDAwMDAwMA"
+    }
+  },
+  "secured.compositionStart": {
+    "request": {
+      "method": "POST",
+      "path": "/compositions/start",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "tenantId": "tenant-air",
+      "runId": "fb167a0d-6045-48a7-938d-383a82371662",
+      "compositionId": "air-review",
+      "compositionVersion": "1.0.0",
+      "definitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+      "status": "COMPLETED",
+      "input": {
+        "userMessage": "hello"
+      },
+      "tasks": {
+        "draft": {
+          "taskId": "draft",
+          "status": "COMPLETED",
+          "attempts": 1,
+          "result": {
+            "terminal": {
+              "status": "COMPLETED",
+              "output": {
+                "kind": "result",
+                "json": {
+                  "kind": "result",
+                  "assistantMessage": "air-gapped"
+                },
+                "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+                "assistantMessage": "air-gapped"
+              },
+              "questions": [],
+              "handoff": {},
+              "confidence": {},
+              "provenance": {},
+              "error": null,
+              "metering": {},
+              "metadata": {
+                "legacyKind": "result"
+              }
+            },
+            "failure": null,
+            "effectiveBudget": {
+              "defaultBudgetUsd": null,
+              "maxBudgetUsd": null,
+              "maxPromptTokens": null,
+              "maxCompletionTokens": null,
+              "maxTotalTokens": null,
+              "metadata": {}
+            },
+            "effectivePermissions": [],
+            "effectiveTools": [],
+            "cost": {
+              "promptTokens": 10,
+              "completionTokens": 5,
+              "tokensByModel": {
+                "air-primary": 15
+              },
+              "tokensByProvider": {},
+              "attribution": {
+                "runId": "2a6bb949-5439-43b4-85ea-bccd065a84fb",
+                "agentId": "air-agent",
+                "tenantId": "tenant-air"
+              },
+              "estimatedCostUsd": 0
+            },
+            "provenance": {
+              "agentRef": "air-agent@1.0.0",
+              "runId": "2a6bb949-5439-43b4-85ea-bccd065a84fb"
+            },
+            "metadata": {
+              "compositionRunId": "fb167a0d-6045-48a7-938d-383a82371662",
+              "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+              "compositionTaskId": "draft",
+              "compositionAttempt": 1
+            }
+          },
+          "startedAt": 1796755543.5494263,
+          "completedAt": 1796755543.8618753
+        },
+        "check": {
+          "taskId": "check",
+          "status": "COMPLETED",
+          "attempts": 1,
+          "result": {
+            "terminal": {
+              "status": "COMPLETED",
+              "output": {
+                "kind": "result",
+                "json": {
+                  "kind": "result",
+                  "assistantMessage": "air-gapped"
+                },
+                "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+                "assistantMessage": "air-gapped"
+              },
+              "questions": [],
+              "handoff": {},
+              "confidence": {},
+              "provenance": {},
+              "error": null,
+              "metering": {},
+              "metadata": {
+                "legacyKind": "result"
+              }
+            },
+            "failure": null,
+            "effectiveBudget": {
+              "defaultBudgetUsd": null,
+              "maxBudgetUsd": null,
+              "maxPromptTokens": null,
+              "maxCompletionTokens": null,
+              "maxTotalTokens": null,
+              "metadata": {}
+            },
+            "effectivePermissions": [],
+            "effectiveTools": [],
+            "cost": {
+              "promptTokens": 10,
+              "completionTokens": 5,
+              "tokensByModel": {
+                "air-primary": 15
+              },
+              "tokensByProvider": {},
+              "attribution": {
+                "runId": "761ddfd7-2e81-4ecc-87aa-f7019b2a97fa",
+                "agentId": "air-agent",
+                "tenantId": "tenant-air"
+              },
+              "estimatedCostUsd": 0
+            },
+            "provenance": {
+              "agentRef": "air-agent@1.0.0",
+              "runId": "761ddfd7-2e81-4ecc-87aa-f7019b2a97fa"
+            },
+            "metadata": {
+              "compositionRunId": "fb167a0d-6045-48a7-938d-383a82371662",
+              "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+              "compositionTaskId": "check",
+              "compositionAttempt": 1
+            }
+          },
+          "startedAt": 1796755543.8653767,
+          "completedAt": 1796755544.1907842
+        }
+      },
+      "output": {
+        "draft": {
+          "terminal": {
+            "status": "COMPLETED",
+            "output": {
+              "kind": "result",
+              "json": {
+                "kind": "result",
+                "assistantMessage": "air-gapped"
+              },
+              "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+              "assistantMessage": "air-gapped"
+            },
+            "questions": [],
+            "handoff": {},
+            "confidence": {},
+            "provenance": {},
+            "error": null,
+            "metering": {},
+            "metadata": {
+              "legacyKind": "result"
+            }
+          },
+          "failure": null,
+          "effectiveBudget": {
+            "defaultBudgetUsd": null,
+            "maxBudgetUsd": null,
+            "maxPromptTokens": null,
+            "maxCompletionTokens": null,
+            "maxTotalTokens": null,
+            "metadata": {}
+          },
+          "effectivePermissions": [],
+          "effectiveTools": [],
+          "cost": {
+            "promptTokens": 10,
+            "completionTokens": 5,
+            "tokensByModel": {
+              "air-primary": 15
+            },
+            "tokensByProvider": {},
+            "attribution": {
+              "runId": "2a6bb949-5439-43b4-85ea-bccd065a84fb",
+              "agentId": "air-agent",
+              "tenantId": "tenant-air"
+            },
+            "estimatedCostUsd": 0
+          },
+          "provenance": {
+            "agentRef": "air-agent@1.0.0",
+            "runId": "2a6bb949-5439-43b4-85ea-bccd065a84fb"
+          },
+          "metadata": {
+            "compositionRunId": "fb167a0d-6045-48a7-938d-383a82371662",
+            "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+            "compositionTaskId": "draft",
+            "compositionAttempt": 1
+          }
+        },
+        "check": {
+          "terminal": {
+            "status": "COMPLETED",
+            "output": {
+              "kind": "result",
+              "json": {
+                "kind": "result",
+                "assistantMessage": "air-gapped"
+              },
+              "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+              "assistantMessage": "air-gapped"
+            },
+            "questions": [],
+            "handoff": {},
+            "confidence": {},
+            "provenance": {},
+            "error": null,
+            "metering": {},
+            "metadata": {
+              "legacyKind": "result"
+            }
+          },
+          "failure": null,
+          "effectiveBudget": {
+            "defaultBudgetUsd": null,
+            "maxBudgetUsd": null,
+            "maxPromptTokens": null,
+            "maxCompletionTokens": null,
+            "maxTotalTokens": null,
+            "metadata": {}
+          },
+          "effectivePermissions": [],
+          "effectiveTools": [],
+          "cost": {
+            "promptTokens": 10,
+            "completionTokens": 5,
+            "tokensByModel": {
+              "air-primary": 15
+            },
+            "tokensByProvider": {},
+            "attribution": {
+              "runId": "761ddfd7-2e81-4ecc-87aa-f7019b2a97fa",
+              "agentId": "air-agent",
+              "tenantId": "tenant-air"
+            },
+            "estimatedCostUsd": 0
+          },
+          "provenance": {
+            "agentRef": "air-agent@1.0.0",
+            "runId": "761ddfd7-2e81-4ecc-87aa-f7019b2a97fa"
+          },
+          "metadata": {
+            "compositionRunId": "fb167a0d-6045-48a7-938d-383a82371662",
+            "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+            "compositionTaskId": "check",
+            "compositionAttempt": 1
+          }
+        }
+      },
+      "errorCode": null,
+      "errorMessage": null,
+      "createdAt": 1796755543.5464246,
+      "updatedAt": 1796755544.1953015,
+      "authority": {
+        "budget": {
+          "defaultBudgetUsd": null,
+          "maxBudgetUsd": null,
+          "maxPromptTokens": null,
+          "maxCompletionTokens": null,
+          "maxTotalTokens": null,
+          "metadata": {}
+        },
+        "permissions": [
+          "foundry.agent.discover",
+          "foundry.agent.read",
+          "foundry.agent.start",
+          "foundry.composition.discover",
+          "foundry.composition.read",
+          "foundry.composition.start",
+          "foundry.profile.read"
+        ]
+      }
+    }
+  },
+  "secured.compositionHistory": {
+    "request": {
+      "method": "GET",
+      "path": "/management/compositions/runs/fb167a0d-6045-48a7-938d-383a82371662/events?limit=200",
+      "identity": "bearer"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "source": "CHECKPOINT",
+      "completeness": null,
+      "details": [],
+      "run": {
+        "runId": "fb167a0d-6045-48a7-938d-383a82371662",
+        "compositionRef": "air-review@1.0.0",
+        "definitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+        "status": "COMPLETED",
+        "errorCode": null,
+        "errorMessage": null,
+        "createdAt": 1796755543.5464246,
+        "updatedAt": 1796755544.1953015,
+        "tasks": [
+          {
+            "taskId": "draft",
+            "status": "COMPLETED",
+            "attempts": 1,
+            "startedAt": 1796755543.5494263,
+            "completedAt": 1796755543.8618753
+          },
+          {
+            "taskId": "check",
+            "status": "COMPLETED",
+            "attempts": 1,
+            "startedAt": 1796755543.8653767,
+            "completedAt": 1796755544.1907842
+          }
+        ]
+      },
+      "counters": {
+        "checkpoints": 6,
+        "calls": {
+          "CHILD_AGENT": 2
+        },
+        "callOutcomes": {
+          "COMPLETED": 2
+        }
+      },
+      "timeline": [
+        {
+          "type": "CHECKPOINT",
+          "sequence": 0,
+          "at": 1796755543.5464246,
+          "status": "PENDING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "PENDING",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 1,
+          "at": 1796755543.5494263,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "RUNNING",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CALL",
+          "callId": "b8135be4-5aed-4005-bf52-805dd7c6d9e3",
+          "kind": "CHILD_AGENT",
+          "bindingRef": "air-agent@1.0.0",
+          "status": "COMPLETED",
+          "failureCode": null,
+          "at": 1796755543.5534275,
+          "updatedAt": 1796755543.8568583
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 2,
+          "at": 1796755543.8618753,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 3,
+          "at": 1796755543.8653767,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "RUNNING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CALL",
+          "callId": "ec9b4106-a75d-445b-8c30-ff4dce1bbb1f",
+          "kind": "CHILD_AGENT",
+          "bindingRef": "air-agent@1.0.0",
+          "status": "COMPLETED",
+          "failureCode": null,
+          "at": 1796755543.8703966,
+          "updatedAt": 1796755544.1847806
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 4,
+          "at": 1796755544.1907842,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 5,
+          "at": 1796755544.1953015,
+          "status": "COMPLETED",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  "secured.unauthenticated": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents",
+      "identity": "none"
+    },
+    "status": 401,
+    "statusText": "",
+    "body": {
+      "error": "authentication failed: TOKEN_MISSING",
+      "code": "UNAUTHENTICATED"
+    }
+  },
+  "secured.forbidden": {
+    "request": {
+      "method": "GET",
+      "path": "/management/profile",
+      "identity": "bearer"
+    },
+    "status": 403,
+    "statusText": "",
+    "body": {
+      "error": "operation is not permitted",
+      "code": "FORBIDDEN"
+    }
+  },
+  "secured.unknownAgent": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/nobody%401.0.0/view",
+      "identity": "bearer"
+    },
+    "status": 404,
+    "statusText": "",
+    "body": {
+      "error": "agent definition not found",
+      "code": "NOT_FOUND"
+    }
+  },
+  "secured.unknownRun": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/runs/no-such-run/events?limit=10",
+      "identity": "bearer"
+    },
+    "status": 404,
+    "statusText": "",
+    "body": {
+      "error": "agent run not found",
+      "code": "NOT_FOUND"
+    }
+  },
+  "secured.badCursor": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/runs/b088ac4e-3136-47c2-bec0-7448edcc695b/events?limit=10&after=bogus",
+      "identity": "bearer"
+    },
+    "status": 400,
+    "statusText": "",
+    "body": {
+      "error": "after is not a history cursor",
+      "code": "INVALID_REQUEST"
+    }
+  },
+  "open.profile": {
+    "request": {
+      "method": "GET",
+      "path": "/management/profile",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "id": "local-durable",
+      "version": "1.0.0",
+      "engine": "DURABLE",
+      "servedCapabilities": [
+        "agent.run",
+        "composition.run"
+      ],
+      "bindings": [
+        {
+          "kind": "SECRET_RESOLVER",
+          "name": "external-secrets",
+          "adapter": "mounted-directory-secrets"
+        },
+        {
+          "kind": "AGENT_RUN_STORE",
+          "name": "agent-runs",
+          "adapter": "file-agent-run-store"
+        },
+        {
+          "kind": "HARNESS_RUN_STORE",
+          "name": "harness-runs",
+          "adapter": "file-harness-run-store"
+        },
+        {
+          "kind": "EXTERNAL_CALL_JOURNAL",
+          "name": "external-calls",
+          "adapter": "file-external-call-journal"
+        },
+        {
+          "kind": "COMPOSITION_RUN_STORE",
+          "name": "composition-runs",
+          "adapter": "file-composition-run-store"
+        },
+        {
+          "kind": "CONTEXT_CHECKPOINT_STORE",
+          "name": "context-checkpoints",
+          "adapter": "file-context-checkpoint-store"
+        },
+        {
+          "kind": "APPROVAL_STORE",
+          "name": "tool-approvals",
+          "adapter": "file-tool-approval-store"
+        },
+        {
+          "kind": "PROVIDER_REGISTRY",
+          "name": "providers",
+          "adapter": "credential-reference-provider-registry"
+        },
+        {
+          "kind": "TOOL_REGISTRY",
+          "name": "deployment-tools",
+          "adapter": "deployment-tool-registry"
+        },
+        {
+          "kind": "SKILL_REGISTRY",
+          "name": "deployment-skills",
+          "adapter": "deployment-skill-registry"
+        },
+        {
+          "kind": "PROMPT_TEMPLATE_REGISTRY",
+          "name": "deployment-prompts",
+          "adapter": "directory-prompt-templates"
+        },
+        {
+          "kind": "AGENT_DEFINITION_REGISTRY",
+          "name": "deployment-agents",
+          "adapter": "directory-agent-definitions"
+        },
+        {
+          "kind": "COMPOSITION_DEFINITION_REGISTRY",
+          "name": "deployment-compositions",
+          "adapter": "directory-composition-definitions"
+        },
+        {
+          "kind": "POLICY_CHAIN",
+          "name": "default-tool-policy",
+          "adapter": "default-tool-policy-chain"
+        },
+        {
+          "kind": "CONTEXT_RESOURCE_PROVIDER",
+          "name": "no-external-resources",
+          "adapter": "deny-all-context-resources"
+        },
+        {
+          "kind": "CONTEXT_SELECTOR",
+          "name": "deterministic",
+          "adapter": "deterministic-context-selector"
+        },
+        {
+          "kind": "EVENT_SINK",
+          "name": "runtime-events",
+          "adapter": "noop-event-sink"
+        },
+        {
+          "kind": "PERMISSION_BRIDGE",
+          "name": "tool-permissions",
+          "adapter": "execution-context-permissions"
+        },
+        {
+          "kind": "AGENT_EVENT_SINK",
+          "name": "engine-events",
+          "adapter": "noop-agent-event-sink"
+        }
+      ],
+      "authentication": "disabled",
+      "routes": [
+        "GET /health",
+        "GET /health/live",
+        "GET /health/ready",
+        "GET /openapi.json",
+        "GET /openapi.yaml",
+        "GET /dcp/registrations",
+        "GET /swagger-ui",
+        "GET /swagger-ui/*",
+        "POST /dcp/agent.run",
+        "POST /dcp/composition.run",
+        "POST /compositions/start",
+        "POST /compositions/resume",
+        "POST /compositions/recover",
+        "POST /compositions/cancel",
+        "POST /compositions/query",
+        "GET /status/tools",
+        "GET /management/agents",
+        "POST /management/agents/start",
+        "POST /management/agents/resume",
+        "POST /management/agents/continue-tool",
+        "POST /management/agents/recover",
+        "POST /management/agents/cancel",
+        "GET /management/agents/runs/*",
+        "GET /management/agents/*",
+        "POST /management/harness/start",
+        "POST /management/harness/resume",
+        "POST /management/harness/approve",
+        "POST /management/harness/continue-tool",
+        "POST /management/harness/recover",
+        "POST /management/harness/cancel",
+        "GET /management/harness/runs/*",
+        "GET /management/approvals",
+        "POST /management/approvals/resolve",
+        "GET /management/health",
+        "GET /management/profile",
+        "GET /management/providers",
+        "GET /management/tools",
+        "GET /management/compositions/*",
+        "GET /management/compositions/runs/*"
+      ]
+    }
+  },
+  "open.agents": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": [
+      {
+        "id": "air-agent",
+        "version": "1.0.0",
+        "definitionDigest": "1b4199d510beab62d9322a7aa05bad25320942e316365bff2d6e677a8b379dfa",
+        "defaultAgent": true,
+        "phases": [
+          "reply"
+        ],
+        "executionModes": [
+          "simple"
+        ],
+        "toolRefs": [],
+        "source": "deployment"
+      },
+      {
+        "id": "fabric-authoring",
+        "version": "1.0.0",
+        "definitionDigest": "6c75c4b1b6e1f0940c1a98a615ee6db8567924eaf65765de2cb5b87a0dff67fb",
+        "defaultAgent": false,
+        "phases": [
+          "route-request",
+          "propose-needs",
+          "propose-composition"
+        ],
+        "executionModes": [
+          "simple",
+          "harness"
+        ],
+        "toolRefs": [
+          "fabric.catalog-query",
+          "fabric.file-list",
+          "fabric.session-history",
+          "fabric.needs-emitter",
+          "fabric.intent-emitter"
+        ],
+        "source": "deployment"
+      }
+    ]
+  },
+  "open.agentView": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/air-agent%401.0.0/view",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "agentRef": "air-agent@1.0.0",
+      "digest": "1b4199d510beab62d9322a7aa05bad25320942e316365bff2d6e677a8b379dfa",
+      "source": "deployment",
+      "phases": [
+        {
+          "id": "reply",
+          "dependencies": [],
+          "edges": []
+        }
+      ],
+      "loops": {
+        "reply": {
+          "loopShapeVersion": 1,
+          "stages": [
+            {
+              "id": "input-policy",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Input policy: no input-policy component in this composition",
+              "summary": "policies: none"
+            },
+            {
+              "id": "build-context",
+              "configured": true,
+              "available": false,
+              "unavailableReason": "RAG: no retriever in this composition",
+              "summary": "prompt: air-agent; rag: none; skills: 0; agent skills: 0; input: 1 fields"
+            },
+            {
+              "id": "reason",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "model: air-primary"
+            },
+            {
+              "id": "tool-policy",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: 0, 0 need approval"
+            },
+            {
+              "id": "tool-execution",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "tools: none"
+            },
+            {
+              "id": "sanitise",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "interceptors: none"
+            },
+            {
+              "id": "output-validation",
+              "configured": false,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "schema: none; validator: none; corrections: 0"
+            },
+            {
+              "id": "budget",
+              "configured": false,
+              "available": false,
+              "unavailableReason": "Tenant budgets: no cost store in this composition",
+              "summary": "ceilings: none"
+            },
+            {
+              "id": "release",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "output: 0 fields"
+            },
+            {
+              "id": "safe-failure",
+              "configured": true,
+              "available": true,
+              "unavailableReason": null,
+              "summary": "always on"
+            }
+          ],
+          "backEdges": []
+        }
+      }
+    }
+  },
+  "open.compositionView": {
+    "request": {
+      "method": "GET",
+      "path": "/management/compositions/air-review%401.0.0/view",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "ref": "air-review@1.0.0",
+      "digest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+      "source": "deployment",
+      "pattern": "GRAPH",
+      "tasks": [
+        {
+          "id": "draft",
+          "agentRef": "air-agent@1.0.0"
+        },
+        {
+          "id": "check",
+          "agentRef": "air-agent@1.0.0"
+        }
+      ],
+      "edges": [
+        {
+          "from": "draft",
+          "to": "check",
+          "kind": "FLOW",
+          "when": null
+        }
+      ],
+      "routing": null,
+      "handoff": null,
+      "workers": []
+    }
+  },
+  "open.agentStart": {
+    "request": {
+      "method": "POST",
+      "path": "/management/agents/start",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "tenantId": "tenant-air",
+      "runId": "621065d7-4f7f-472d-a42d-20017656a89f",
+      "agentId": "air-agent",
+      "agentVersion": "1.0.0",
+      "status": "COMPLETED",
+      "errorCode": null,
+      "errorMessage": null,
+      "createdAt": 1796755544.3914192,
+      "updatedAt": 1796755544.6337864,
+      "phases": [
+        {
+          "phaseId": "reply",
+          "status": "COMPLETED",
+          "errorCode": null,
+          "startedAt": 1796755544.4047267,
+          "completedAt": 1796755544.572724,
+          "toolWait": null
+        }
+      ],
+      "cost": {
+        "promptTokens": 10,
+        "completionTokens": 5,
+        "estimatedCostUsd": 0
+      },
+      "output": {
+        "assistantMessage": "air-gapped",
+        "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+        "json": {
+          "kind": "result",
+          "assistantMessage": "air-gapped"
+        },
+        "kind": "result"
+      }
+    }
+  },
+  "open.agentRun": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/runs/621065d7-4f7f-472d-a42d-20017656a89f",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "tenantId": "tenant-air",
+      "runId": "621065d7-4f7f-472d-a42d-20017656a89f",
+      "agentId": "air-agent",
+      "agentVersion": "1.0.0",
+      "status": "COMPLETED",
+      "errorCode": null,
+      "errorMessage": null,
+      "createdAt": 1796755544.3914192,
+      "updatedAt": 1796755544.6337864,
+      "phases": [
+        {
+          "phaseId": "reply",
+          "status": "COMPLETED",
+          "errorCode": null,
+          "startedAt": 1796755544.4047267,
+          "completedAt": 1796755544.572724,
+          "toolWait": null
+        }
+      ],
+      "cost": {
+        "promptTokens": 10,
+        "completionTokens": 5,
+        "estimatedCostUsd": 0
+      },
+      "output": {
+        "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+        "assistantMessage": "air-gapped",
+        "json": {
+          "kind": "result",
+          "assistantMessage": "air-gapped"
+        },
+        "kind": "result"
+      }
+    }
+  },
+  "open.agentHistory": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents/runs/621065d7-4f7f-472d-a42d-20017656a89f/events?limit=200",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "source": "CHECKPOINT",
+      "completeness": null,
+      "details": [],
+      "run": {
+        "runId": "621065d7-4f7f-472d-a42d-20017656a89f",
+        "agentRef": "air-agent@1.0.0",
+        "status": "COMPLETED",
+        "errorCode": null,
+        "errorMessage": null,
+        "createdAt": 1796755544.3914192,
+        "updatedAt": 1796755544.6337864,
+        "phases": [
+          {
+            "phaseId": "reply",
+            "status": "COMPLETED",
+            "errorCode": null,
+            "startedAt": 1796755544.4047267,
+            "completedAt": 1796755544.572724,
+            "toolWait": null
+          }
+        ],
+        "cost": {
+          "promptTokens": 10,
+          "completionTokens": 5,
+          "estimatedCostUsd": 0
+        }
+      },
+      "counters": {
+        "checkpoints": 6,
+        "calls": {
+          "PROVIDER": 1
+        },
+        "callOutcomes": {
+          "COMPLETED": 1
+        }
+      },
+      "timeline": [
+        {
+          "type": "CHECKPOINT",
+          "sequence": 0,
+          "at": 1796755544.3914192,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 1,
+          "at": 1796755544.3914192,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 2,
+          "at": 1796755544.3914192,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 3,
+          "at": 1796755544.3914192,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CALL",
+          "callId": "5c644a0c-5175-4217-a878-8e011c63e743",
+          "kind": "PROVIDER",
+          "bindingRef": "air-primary",
+          "status": "COMPLETED",
+          "failureCode": null,
+          "at": 1796755544.461873,
+          "updatedAt": 1796755544.4738727
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 4,
+          "at": 1796755544.572724,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "reply",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 5,
+          "at": 1796755544.6337864,
+          "status": "COMPLETED",
+          "items": [
+            {
+              "id": "reply",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  "open.compositionStart": {
+    "request": {
+      "method": "POST",
+      "path": "/compositions/start",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "tenantId": "tenant-air",
+      "runId": "f6aa3e1d-a8eb-4aac-a4c3-0960f4c409d4",
+      "compositionId": "air-review",
+      "compositionVersion": "1.0.0",
+      "definitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+      "status": "COMPLETED",
+      "input": {
+        "userMessage": "hello"
+      },
+      "tasks": {
+        "draft": {
+          "taskId": "draft",
+          "status": "COMPLETED",
+          "attempts": 1,
+          "result": {
+            "terminal": {
+              "status": "COMPLETED",
+              "output": {
+                "assistantMessage": "air-gapped",
+                "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+                "json": {
+                  "kind": "result",
+                  "assistantMessage": "air-gapped"
+                },
+                "kind": "result"
+              },
+              "questions": [],
+              "handoff": {},
+              "confidence": {},
+              "provenance": {},
+              "error": null,
+              "metering": {},
+              "metadata": {
+                "legacyKind": "result"
+              }
+            },
+            "failure": null,
+            "effectiveBudget": {
+              "defaultBudgetUsd": null,
+              "maxBudgetUsd": null,
+              "maxPromptTokens": null,
+              "maxCompletionTokens": null,
+              "maxTotalTokens": null,
+              "metadata": {}
+            },
+            "effectivePermissions": [],
+            "effectiveTools": [],
+            "cost": {
+              "promptTokens": 10,
+              "completionTokens": 5,
+              "tokensByModel": {
+                "air-primary": 15
+              },
+              "tokensByProvider": {},
+              "attribution": {
+                "tenantId": "tenant-air",
+                "agentId": "air-agent",
+                "runId": "c535f819-5ddc-4eda-bc9d-690f4e6158a3"
+              },
+              "estimatedCostUsd": 0
+            },
+            "provenance": {
+              "runId": "c535f819-5ddc-4eda-bc9d-690f4e6158a3",
+              "agentRef": "air-agent@1.0.0"
+            },
+            "metadata": {
+              "compositionAttempt": 1,
+              "compositionTaskId": "draft",
+              "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+              "compositionRunId": "f6aa3e1d-a8eb-4aac-a4c3-0960f4c409d4"
+            }
+          },
+          "startedAt": 1796755544.8868818,
+          "completedAt": 1796755545.2748837
+        },
+        "check": {
+          "taskId": "check",
+          "status": "COMPLETED",
+          "attempts": 1,
+          "result": {
+            "terminal": {
+              "status": "COMPLETED",
+              "output": {
+                "assistantMessage": "air-gapped",
+                "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+                "json": {
+                  "kind": "result",
+                  "assistantMessage": "air-gapped"
+                },
+                "kind": "result"
+              },
+              "questions": [],
+              "handoff": {},
+              "confidence": {},
+              "provenance": {},
+              "error": null,
+              "metering": {},
+              "metadata": {
+                "legacyKind": "result"
+              }
+            },
+            "failure": null,
+            "effectiveBudget": {
+              "defaultBudgetUsd": null,
+              "maxBudgetUsd": null,
+              "maxPromptTokens": null,
+              "maxCompletionTokens": null,
+              "maxTotalTokens": null,
+              "metadata": {}
+            },
+            "effectivePermissions": [],
+            "effectiveTools": [],
+            "cost": {
+              "promptTokens": 10,
+              "completionTokens": 5,
+              "tokensByModel": {
+                "air-primary": 15
+              },
+              "tokensByProvider": {},
+              "attribution": {
+                "tenantId": "tenant-air",
+                "agentId": "air-agent",
+                "runId": "20f1a7ff-9698-4334-b995-6204d951d3b3"
+              },
+              "estimatedCostUsd": 0
+            },
+            "provenance": {
+              "runId": "20f1a7ff-9698-4334-b995-6204d951d3b3",
+              "agentRef": "air-agent@1.0.0"
+            },
+            "metadata": {
+              "compositionAttempt": 1,
+              "compositionTaskId": "check",
+              "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+              "compositionRunId": "f6aa3e1d-a8eb-4aac-a4c3-0960f4c409d4"
+            }
+          },
+          "startedAt": 1796755545.2808847,
+          "completedAt": 1796755545.599884
+        }
+      },
+      "output": {
+        "draft": {
+          "terminal": {
+            "status": "COMPLETED",
+            "output": {
+              "assistantMessage": "air-gapped",
+              "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+              "json": {
+                "kind": "result",
+                "assistantMessage": "air-gapped"
+              },
+              "kind": "result"
+            },
+            "questions": [],
+            "handoff": {},
+            "confidence": {},
+            "provenance": {},
+            "error": null,
+            "metering": {},
+            "metadata": {
+              "legacyKind": "result"
+            }
+          },
+          "failure": null,
+          "effectiveBudget": {
+            "defaultBudgetUsd": null,
+            "maxBudgetUsd": null,
+            "maxPromptTokens": null,
+            "maxCompletionTokens": null,
+            "maxTotalTokens": null,
+            "metadata": {}
+          },
+          "effectivePermissions": [],
+          "effectiveTools": [],
+          "cost": {
+            "promptTokens": 10,
+            "completionTokens": 5,
+            "tokensByModel": {
+              "air-primary": 15
+            },
+            "tokensByProvider": {},
+            "attribution": {
+              "tenantId": "tenant-air",
+              "agentId": "air-agent",
+              "runId": "c535f819-5ddc-4eda-bc9d-690f4e6158a3"
+            },
+            "estimatedCostUsd": 0
+          },
+          "provenance": {
+            "runId": "c535f819-5ddc-4eda-bc9d-690f4e6158a3",
+            "agentRef": "air-agent@1.0.0"
+          },
+          "metadata": {
+            "compositionAttempt": 1,
+            "compositionTaskId": "draft",
+            "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+            "compositionRunId": "f6aa3e1d-a8eb-4aac-a4c3-0960f4c409d4"
+          }
+        },
+        "check": {
+          "terminal": {
+            "status": "COMPLETED",
+            "output": {
+              "assistantMessage": "air-gapped",
+              "content": "{\"kind\":\"result\",\"assistantMessage\":\"air-gapped\"}",
+              "json": {
+                "kind": "result",
+                "assistantMessage": "air-gapped"
+              },
+              "kind": "result"
+            },
+            "questions": [],
+            "handoff": {},
+            "confidence": {},
+            "provenance": {},
+            "error": null,
+            "metering": {},
+            "metadata": {
+              "legacyKind": "result"
+            }
+          },
+          "failure": null,
+          "effectiveBudget": {
+            "defaultBudgetUsd": null,
+            "maxBudgetUsd": null,
+            "maxPromptTokens": null,
+            "maxCompletionTokens": null,
+            "maxTotalTokens": null,
+            "metadata": {}
+          },
+          "effectivePermissions": [],
+          "effectiveTools": [],
+          "cost": {
+            "promptTokens": 10,
+            "completionTokens": 5,
+            "tokensByModel": {
+              "air-primary": 15
+            },
+            "tokensByProvider": {},
+            "attribution": {
+              "tenantId": "tenant-air",
+              "agentId": "air-agent",
+              "runId": "20f1a7ff-9698-4334-b995-6204d951d3b3"
+            },
+            "estimatedCostUsd": 0
+          },
+          "provenance": {
+            "runId": "20f1a7ff-9698-4334-b995-6204d951d3b3",
+            "agentRef": "air-agent@1.0.0"
+          },
+          "metadata": {
+            "compositionAttempt": 1,
+            "compositionTaskId": "check",
+            "compositionDefinitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+            "compositionRunId": "f6aa3e1d-a8eb-4aac-a4c3-0960f4c409d4"
+          }
+        }
+      },
+      "errorCode": null,
+      "errorMessage": null,
+      "createdAt": 1796755544.871875,
+      "updatedAt": 1796755545.604894,
+      "authority": {
+        "budget": {
+          "defaultBudgetUsd": null,
+          "maxBudgetUsd": null,
+          "maxPromptTokens": null,
+          "maxCompletionTokens": null,
+          "maxTotalTokens": null,
+          "metadata": {}
+        },
+        "permissions": []
+      }
+    }
+  },
+  "open.compositionHistory": {
+    "request": {
+      "method": "GET",
+      "path": "/management/compositions/runs/f6aa3e1d-a8eb-4aac-a4c3-0960f4c409d4/events?limit=200",
+      "identity": "headers"
+    },
+    "status": 200,
+    "statusText": "",
+    "body": {
+      "source": "CHECKPOINT",
+      "completeness": null,
+      "details": [],
+      "run": {
+        "runId": "f6aa3e1d-a8eb-4aac-a4c3-0960f4c409d4",
+        "compositionRef": "air-review@1.0.0",
+        "definitionDigest": "772ec8a5cd2305aacc9dde67f5d4477dc8a0ccf60ea95130f3de903826c8a938",
+        "status": "COMPLETED",
+        "errorCode": null,
+        "errorMessage": null,
+        "createdAt": 1796755544.871875,
+        "updatedAt": 1796755545.604894,
+        "tasks": [
+          {
+            "taskId": "draft",
+            "status": "COMPLETED",
+            "attempts": 1,
+            "startedAt": 1796755544.8868818,
+            "completedAt": 1796755545.2748837
+          },
+          {
+            "taskId": "check",
+            "status": "COMPLETED",
+            "attempts": 1,
+            "startedAt": 1796755545.2808847,
+            "completedAt": 1796755545.599884
+          }
+        ]
+      },
+      "counters": {
+        "checkpoints": 6,
+        "calls": {
+          "CHILD_AGENT": 2
+        },
+        "callOutcomes": {
+          "COMPLETED": 2
+        }
+      },
+      "timeline": [
+        {
+          "type": "CHECKPOINT",
+          "sequence": 0,
+          "at": 1796755544.871875,
+          "status": "PENDING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "PENDING",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 1,
+          "at": 1796755544.8868818,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "RUNNING",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CALL",
+          "callId": "0a94fe29-0fc0-464b-9fe9-a19b39f962cc",
+          "kind": "CHILD_AGENT",
+          "bindingRef": "air-agent@1.0.0",
+          "status": "COMPLETED",
+          "failureCode": null,
+          "at": 1796755544.9111018,
+          "updatedAt": 1796755545.270888
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 2,
+          "at": 1796755545.2748837,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "PENDING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 3,
+          "at": 1796755545.2808847,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "RUNNING",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CALL",
+          "callId": "5d9f1a1d-7da7-478d-bfb3-187f17b61f76",
+          "kind": "CHILD_AGENT",
+          "bindingRef": "air-agent@1.0.0",
+          "status": "COMPLETED",
+          "failureCode": null,
+          "at": 1796755545.2908983,
+          "updatedAt": 1796755545.5943654
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 4,
+          "at": 1796755545.599884,
+          "status": "RUNNING",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        },
+        {
+          "type": "CHECKPOINT",
+          "sequence": 5,
+          "at": 1796755545.604894,
+          "status": "COMPLETED",
+          "items": [
+            {
+              "id": "draft",
+              "status": "COMPLETED",
+              "errorCode": null
+            },
+            {
+              "id": "check",
+              "status": "COMPLETED",
+              "errorCode": null
+            }
+          ],
+          "pendingWait": null
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  "open.tenantRequired": {
+    "request": {
+      "method": "GET",
+      "path": "/management/agents",
+      "identity": "none"
+    },
+    "status": 400,
+    "statusText": "",
+    "body": {
+      "error": "X-Unfurl-Tenant and X-Unfurl-User are required without authentication",
+      "code": "TENANT_REQUIRED"
+    }
+  }
+}

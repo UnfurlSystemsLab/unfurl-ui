@@ -1,0 +1,27 @@
+/**
+ * The webapp's routes (LLD 3 and 9.1), relative to its base path: one place builds each link so references and run ids are
+ * always URL-encoded the same way.
+ */
+
+/** The Configurator's first screen. */
+export const CONFIGURATOR_PATH = "/configurator";
+
+/** An agent version's phase graph (`ref` is an exact id@version). */
+export function agentPath(ref: string): string {
+  return `/configurator/agents/${encodeURIComponent(ref)}`;
+}
+
+/** One phase's loop of an agent version. */
+export function phasePath(ref: string, phaseId: string): string {
+  return `${agentPath(ref)}/phases/${encodeURIComponent(phaseId)}`;
+}
+
+/** A composition version's canvas. */
+export function compositionPath(ref: string): string {
+  return `/configurator/compositions/${encodeURIComponent(ref)}`;
+}
+
+/** A run in the Console. */
+export function runPath(kind: "agent" | "composition", runId: string): string {
+  return `/console/runs/${kind === "agent" ? "agents" : "compositions"}/${encodeURIComponent(runId)}`;
+}

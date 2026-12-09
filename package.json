@@ -15,7 +15,8 @@
     "dev:studio:fixture": "npm run dev:fixture -w @unfurl/host-shell",
     "build:studio": "npm run build -w @unfurl/host-shell",
     "launch:studio": "powershell -ExecutionPolicy Bypass -File scripts/launch-studio.ps1",
-    "test:browser:host": "node scripts/verify-host-runtime.mjs"
+    "test:browser:host": "node scripts/verify-host-runtime.mjs",
+    "test:browser:foundry": "node scripts/verify-foundry-webapp.mjs"
   },
   "devDependencies": {
     "@types/node": "22.10.2",

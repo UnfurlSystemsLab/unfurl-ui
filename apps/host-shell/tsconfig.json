@@ -18,6 +18,9 @@
       "path": "../fabric-studio-webapp"
     },
     {
+      "path": "../foundry-webapp"
+    },
+    {
       "path": "../../packages/fabric-validation-client"
     },
     {

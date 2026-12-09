@@ -17,6 +17,7 @@
     "@unfurl/component-manifest": "0.1.0-SNAPSHOT",
     "@unfurl/fabric-studio-webapp": "0.1.0-SNAPSHOT",
     "@unfurl/fabric-validation-client": "0.1.0-SNAPSHOT",
+    "@unfurl/foundry-webapp": "0.1.0-SNAPSHOT",
     "@unfurl/theme-engine": "0.1.0-SNAPSHOT",
     "@unfurl/ui-contracts": "0.1.0-SNAPSHOT",
     "react": "18.3.1",
