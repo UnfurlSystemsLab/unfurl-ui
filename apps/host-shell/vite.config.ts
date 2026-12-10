@@ -10,6 +10,7 @@ export default defineConfig({
       "@unfurl/fabric-scene-model": fileURLToPath(new URL("../../packages/fabric-scene-model/src/index.ts", import.meta.url)),
       "@unfurl/fabric-studio-webapp": fileURLToPath(new URL("../fabric-studio-webapp/src/index.ts", import.meta.url)),
       "@unfurl/fabric-validation-client": fileURLToPath(new URL("../../packages/fabric-validation-client/src/index.ts", import.meta.url)),
+      "@unfurl/http-transport": fileURLToPath(new URL("../../packages/http-transport/src/index.ts", import.meta.url)),
       "@unfurl/graph-layout": fileURLToPath(new URL("../../packages/graph-layout/src/index.ts", import.meta.url)),
       "@unfurl/theme-engine": fileURLToPath(new URL("../../packages/theme-engine/src/index.ts", import.meta.url)),
       "@unfurl/three-renderer": fileURLToPath(new URL("../../packages/three-renderer/src/index.ts", import.meta.url)),

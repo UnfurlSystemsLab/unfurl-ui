@@ -1,0 +1,11 @@
+{
+  "name": "@unfurl/http-transport",
+  "version": "0.1.0-SNAPSHOT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -b"
+  },
+  "license": "Apache-2.0"
+}

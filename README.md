@@ -87,6 +87,7 @@ unfurl-ui/
     component-manifest/
     visual-manifest/
     fabric-scene-model/
+    http-transport/
     fabric-validation-client/
     theme-engine/
     three-renderer/
@@ -110,7 +111,8 @@ unfurl-ui/
 | `component-manifest` | Webapp manifest types and validation helpers. |
 | `visual-manifest` | `unfurl-visual.yaml` projection types and visual integrity records. |
 | `fabric-scene-model` | Studio scene graph, draft session, view state, and composition state types. |
-| `fabric-validation-client` | Studio-to-Fabric intent and validation API contracts. |
+| `http-transport` | The one HTTP transport the typed clients share: fetch port, per-request bearer token from the host, request timeout, JSON requests and the typed `HttpApiError` (no React). |
+| `fabric-validation-client` | Studio-to-Fabric intent and validation API contracts, and its HTTP client built on `http-transport`. |
 | `theme-engine` | Theme manifests, token resolution, component-adaptive policy, and Fabric Studio visual tokens. |
 | `three-renderer` | Renderer-facing contracts for generated shapes, GLB assets, ports, pipes, and substrate base plate. |
 | `graph-layout` | 2D graph and layout helpers for accessibility and large-catalog workflows. |
