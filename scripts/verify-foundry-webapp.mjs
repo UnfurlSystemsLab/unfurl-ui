@@ -3,11 +3,14 @@
 // and standalone. Nothing is answered by a fixture: every /foundry request reaches a Foundry through the Vite servers' proxies.
 // The standalone page is the production build (vite build, then vite preview), at / and under /ops/foundry/.
 //
-// The Foundries are the caller's; this script only starts one agent run and one composition run on each, through Foundry's
-// own routes, so the Console has runs to draw. Configuration (all required, nothing is defaulted):
+// The Foundries are the caller's; this script starts one agent run and one composition run on each, through Foundry's own
+// routes, so the Console has runs to draw. The secured and open Foundries must have an agent definition store: on each
+// mount the gate creates agents named gate-<mount>-<time> through the editor (and one version directly, for the save
+// conflict) and runs one, so the token also needs the create permission. Configuration (all required, nothing is defaulted):
 //   UNFURL_FOUNDRY_SECURED_URL   a Foundry whose contract has identity (secured profile)
 //   UNFURL_FOUNDRY_SECURED_TOKEN a bearer token it accepts for the tenant, with the discover, read and start permissions
 //   UNFURL_FOUNDRY_OPEN_URL      a Foundry whose contract has no identity (runtime profile)
+//   UNFURL_FOUNDRY_READONLY_URL  a Foundry without identity whose composition has no agent definition store
 //   UNFURL_FOUNDRY_TENANT        the tenant the token names, and the tenant sent to the open Foundry
 //   UNFURL_FOUNDRY_AGENT         an agent both serve (exact id@version)
 //   UNFURL_FOUNDRY_COMPOSITION   a GRAPH composition both serve (exact id@version)
@@ -28,6 +31,7 @@ function setting(name) {
 const SECURED = setting("UNFURL_FOUNDRY_SECURED_URL").replace(/\/+$/, "");
 const TOKEN = setting("UNFURL_FOUNDRY_SECURED_TOKEN");
 const OPEN = setting("UNFURL_FOUNDRY_OPEN_URL").replace(/\/+$/, "");
+const READONLY = setting("UNFURL_FOUNDRY_READONLY_URL").replace(/\/+$/, "");
 const TENANT = setting("UNFURL_FOUNDRY_TENANT");
 const AGENT = setting("UNFURL_FOUNDRY_AGENT");
 const COMPOSITION = setting("UNFURL_FOUNDRY_COMPOSITION");
@@ -162,6 +166,119 @@ async function checkScreens(page, root, runs, identity) {
   await page.locator("g.foundry-node-task.foundry-status-completed").first().waitFor();
 }
 
+/** The editor's field (or group) for one JSON Pointer: every field carries the pointer it edits (LLD 10.4). */
+function field(page, pointer) {
+  return page.locator(`[data-pointer="${pointer}"]`);
+}
+
+const CONTEXT_POLICY = "/definition/metadata/contextPolicy";
+const READ_ONLY_REASON = "This Foundry's composition has no agent definition store, so agents are read-only here.";
+
+/** Calls one Foundry route directly, on the identity path given, and answers the parsed body; a refusal stops the gate. */
+async function foundryCall(base, identity, method, path, body) {
+  const headers = { "Content-Type": "application/json", ...(identity ? { Authorization: `Bearer ${TOKEN}` } : { "X-Unfurl-Tenant": TENANT, "X-Unfurl-User": USER }) };
+  const response = await fetch(base + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const answer = await response.json();
+  assert.ok(response.ok, `${method} ${base}${path} answered ${response.status} ${JSON.stringify(answer)}`);
+  return answer;
+}
+
+/**
+ * Agent editing (LLD 10, wave 3) against a real Foundry with an agent definition store: a new agent whose issues Foundry
+ * places on the fields they name, made valid field by field until the picture is drawn, saved; then edited as a new
+ * version, kept across a reload, refused on a real save conflict (another author saved that version first) with the
+ * draft kept, and finally saved under another version and run, the run drawn in the Console. `mount` names the agent so
+ * each mount and each run of the gate makes its own.
+ */
+async function checkEditing(page, root, base, identity, mount) {
+  const id = `gate-${mount}-${Date.now().toString(36)}`;
+  await page.goto(root);
+  await page.getByRole("link", { name: "New agent", exact: true }).click();
+  await page.getByRole("heading", { name: "New agent" }).waitFor();
+
+  // The new agent as the editor starts it: Foundry's issues, each on its field.
+  await field(page, "/definition/id").getByText(/\(ID_REQUIRED\)/).waitFor();
+  await field(page, "/prompts/main").getByText(/\(PROMPT_BLANK\)/).waitFor();
+  await field(page, CONTEXT_POLICY).getByText(/\(CONTEXT_POLICY_INVALID\)/).waitFor();
+  await page.getByRole("region", { name: "Issues" }).getByText("/definition/id").first().waitFor();
+  assert.ok(await page.getByRole("button", { name: "Save", exact: true }).isDisabled(), "a draft with issues cannot be saved");
+
+  await field(page, "/definition/id").locator("input").fill(id);
+  await field(page, "/prompts/main").locator("textarea").fill("You answer briefly.");
+  await field(page, CONTEXT_POLICY).locator("input").fill("8192");
+  await field(page, CONTEXT_POLICY).locator("select").nth(0).selectOption("true");
+  await field(page, CONTEXT_POLICY).locator("select").nth(1).selectOption("false");
+  await page.getByText("Foundry accepts this draft.").waitFor();
+  await page.getByRole("region", { name: "Picture" }).locator("svg.foundry-flow").first().waitFor();
+  assert.equal(await page.locator(".foundry-field-issue").count(), 0, "no field is marked once Foundry accepts the draft");
+  // A save in flight freezes the draft (LLD 10.6): the create request is held until the fields are seen disabled.
+  let releaseSave;
+  const saveHeld = new Promise(resolve => { releaseSave = resolve; });
+  const createRoute = url => url.pathname.endsWith("/management/agents");
+  await page.route(createRoute, async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await saveHeld;
+    return route.fallback();
+  });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("Saving…").waitFor();
+  assert.ok(await field(page, "/definition/id").locator("input").isDisabled(), "the fields are disabled while the save is in flight");
+  assert.ok(await field(page, "/prompts/main").locator("textarea").isDisabled());
+  assert.ok(await page.getByLabel("Run input (JSON)").isDisabled());
+  releaseSave();
+  await page.getByRole("heading", { name: `Agent ${id}@1.0.0` }).waitFor();
+  await page.unroute(createRoute);
+
+  // A new version of the saved agent; the draft is kept in the tab across a reload.
+  await page.getByRole("link", { name: "Edit as a new version", exact: true }).click();
+  await field(page, "/definition/version").getByText(/\(VERSION_REQUIRED\)|\(VERSION_NOT_EXACT\)/).waitFor();
+  await field(page, "/definition/version").locator("input").fill("1.1.0");
+  await page.getByText("Foundry accepts this draft.").waitFor();
+  await page.reload();
+  await page.getByText(/Restored the draft kept in this browser tab/).waitFor();
+  assert.equal(await field(page, "/definition/version").locator("input").inputValue(), "1.1.0");
+  await page.getByText("Foundry accepts this draft.").waitFor();
+
+  // A real save conflict: another author saves a different 1.1.0 between validation and save. (Saving the same content
+  // again is idempotent in Foundry, so the other author's prompt differs.) Nothing is overwritten; the draft stays.
+  const source = await foundryCall(base, identity, "GET", `/management/agents/${encodeURIComponent(`${id}@1.0.0`)}/definition`);
+  await foundryCall(base, identity, "POST", "/management/agents", { definition: { ...source.definition, version: "1.1.0" },
+    prompts: Object.fromEntries(Object.keys(source.prompts).map(key => [key, "Another author's prompt."])), tools: source.tools });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText(/Foundry refused the save \(.+\); the draft is kept\. Enter a new version and save again/).waitFor();
+  await field(page, "/definition/version").locator(".foundry-issue").first().waitFor();
+  await page.reload();
+  await page.getByText(/Restored the draft kept in this browser tab/).waitFor();
+
+  // Saved under another version and run: the run opens in the Console and completes.
+  await field(page, "/definition/version").locator("input").fill("1.2.0");
+  await page.getByText("Foundry accepts this draft.").waitFor();
+  await page.getByLabel("Run input (JSON)").fill(JSON.stringify({ userMessage: "wave 3 browser gate" }));
+  await page.getByRole("button", { name: "Save and run", exact: true }).click();
+  await page.getByText(CHECKPOINT_NOTE).waitFor();
+  await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  const agents = await foundryCall(base, identity, "GET", "/management/agents");
+  const listed = agents.filter(agent => agent.id === id).map(agent => `${agent.version}:${agent.source}`).sort();
+  assert.deepEqual(listed, ["1.0.0:created", "1.1.0:created", "1.2.0:created"], `Foundry lists the three versions of ${id}`);
+  const other = await foundryCall(base, identity, "GET", `/management/agents/${encodeURIComponent(`${id}@1.1.0`)}/definition`);
+  assert.deepEqual(Object.values(other.prompts), ["Another author's prompt."], "the conflict overwrote nothing");
+}
+
+/** A Foundry without an agent definition store: every editing entry point shows the read-only reason instead. */
+async function checkReadOnly(page, root) {
+  await page.goto(root);
+  await page.getByRole("heading", { name: "Configurator" }).waitFor();
+  await page.getByText(READ_ONLY_REASON).waitFor();
+  assert.equal(await page.getByRole("link", { name: "New agent", exact: true }).count(), 0);
+  await page.goto(`${root}configurator/agents/${encodeURIComponent(AGENT)}`);
+  await page.getByRole("heading", { name: `Agent ${AGENT}` }).waitFor();
+  await page.getByText(READ_ONLY_REASON).waitFor();
+  assert.equal(await page.getByRole("link", { name: "Save as new", exact: true }).count(), 0);
+  await page.goto(`${root}configurator/agents/new`);
+  await page.getByText(READ_ONLY_REASON).waitFor();
+  assert.equal(await field(page, "/definition/id").count(), 0, "no editor is offered");
+}
+
 /** The host runtime a deployment supplies, for one identity path: Foundry's manifest, its bundled loader and its grant. */
 function hostRuntime(identity) {
   return {
@@ -187,9 +304,10 @@ try {
   buildStandalone("/ops/foundry/", "build/gate-prefixed");
   const standaloneSecured = await viteServer("apps/foundry-webapp", "preview", 5193, SECURED, "/", ["--outDir", "build/gate-root"]);
   const standaloneOpen = await viteServer("apps/foundry-webapp", "preview", 5194, OPEN, "/ops/foundry/", ["--outDir", "build/gate-prefixed"]);
+  const standaloneReadOnly = await viteServer("apps/foundry-webapp", "preview", 5195, READONLY, "/", ["--outDir", "build/gate-root"]);
   browser = await chromium.launch({ headless: true, args: ["--disable-gpu", "--disable-software-rasterizer"] });
 
-  for (const [identity, host, foundryRuns] of [[true, hostSecured, runs.secured], [false, hostOpen, runs.open]]) {
+  for (const [identity, host, foundryRuns, base] of [[true, hostSecured, runs.secured, SECURED], [false, hostOpen, runs.open, OPEN]]) {
     const { page, requests, errors } = await watchedPage(browser);
     // The deployment's window.unfurlHost; functions cannot cross into the page, so they are built there.
     await page.addInitScript(runtime => {
@@ -198,7 +316,9 @@ try {
         auth: { getAccessToken: async () => { if (token === null) throw new Error("no authenticated host identity"); return token; } },
         eventBus: { publish() { }, subscribe() { return () => { }; } } } };
     }, hostRuntime(identity));
-    await checkScreens(page, `${host}${foundryWebappManifest.webapp.routePrefix.replace(/^\/+/, "")}/`, foundryRuns, identity);
+    const hostedRoot = `${host}${foundryWebappManifest.webapp.routePrefix.replace(/^\/+/, "")}/`;
+    await checkScreens(page, hostedRoot, foundryRuns, identity);
+    await checkEditing(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
     assert.equal(await page.getByRole("link", { name: "Foundry", exact: true }).count(), 1, "the host navigation offers Foundry");
     // Unmount: the host routes away, and the webapp's tree leaves the page.
     await page.evaluate(() => { history.pushState(null, "", "/components/elsewhere"); dispatchEvent(new PopStateEvent("popstate")); });
@@ -209,7 +329,7 @@ try {
     await page.close();
   }
 
-  for (const [identity, standalone, foundryRuns] of [[true, standaloneSecured, runs.secured], [false, standaloneOpen, runs.open]]) {
+  for (const [identity, standalone, foundryRuns, base] of [[true, standaloneSecured, runs.secured, SECURED], [false, standaloneOpen, runs.open, OPEN]]) {
     const { page, requests, errors } = await watchedPage(browser);
     // The deployment's foundry-config.js at the page's base path, and only there: StandaloneAppConfig for this identity
     // path. A page asking anywhere else gets the server's answer, not a configuration, and refuses to start.
@@ -217,10 +337,20 @@ try {
       `window.unfurlFoundry = { mode: "standalone", componentBaseUrl: "/foundry", themeId: "default", tenantId: ${JSON.stringify(TENANT)}, ` +
       `userId: ${JSON.stringify(USER)}, ` + (identity ? `authMode: "oidc", getAccessToken: async () => ${JSON.stringify(TOKEN)} };` : `authMode: "none" };`) }));
     await checkScreens(page, standalone, foundryRuns, identity);
+    await checkEditing(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
     assertIdentityPath(requests, identity);
     assert.deepEqual(errors, []);
     await page.close();
   }
+
+  // A Foundry whose composition has no agent definition store: agents are read-only, and every editing entry says why.
+  const { page: readOnly, requests: readOnlyRequests, errors: readOnlyErrors } = await watchedPage(browser);
+  await readOnly.route(`${standaloneReadOnly}foundry-config.js`, route => route.fulfill({ contentType: "text/javascript", body:
+    `window.unfurlFoundry = { mode: "standalone", componentBaseUrl: "/foundry", themeId: "default", tenantId: ${JSON.stringify(TENANT)}, userId: ${JSON.stringify(USER)}, authMode: "none" };` }));
+  await checkReadOnly(readOnly, standaloneReadOnly);
+  assertIdentityPath(readOnlyRequests, false);
+  assert.deepEqual(readOnlyErrors, []);
+  await readOnly.close();
 
   // Identity in the contract without a token source: the standalone page refuses to start, and calls nothing.
   const { page: refused, requests: refusedRequests } = await watchedPage(browser);
@@ -234,7 +364,10 @@ try {
   console.log("Foundry browser gate passed: hosted (host shell) and standalone (production builds at / and /ops/foundry/) mounts, " +
     "with identity (bearer tokens) and without (banner, caller headers), against real Foundry servers: deep links opened and " +
     "refreshed; Configurator agents, loop and canvas; Console agent and composition runs drawn from checkpoints with the note; " +
-    "unmount; and the standalone refusal of oidc without a token source.");
+    "agent editing on every mount (issues on their fields, valid picture, save with the draft frozen while it is in flight, " +
+    "kept draft across reload, a real save conflict " +
+    "keeping the draft, save and run); the read-only reason without a store; unmount; and the standalone refusal of oidc " +
+    "without a token source.");
 } finally {
   await browser?.close();
   for (const server of servers) server.kill();

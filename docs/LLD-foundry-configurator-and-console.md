@@ -1,7 +1,8 @@
 # LLD: Foundry Configurator and Console webapp
 
 Status: **proposed design, for review**, except section 1.1 (`http-transport`, wave 0, implemented 2026-12-08) and
-section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09). The model, the management routes and the decisions are in unfurl-foundry
+section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09) and section 10 (wave 3, agent
+editing, implemented 2026-12-09). The model, the management routes and the decisions are in unfurl-foundry
 [HLD-agent-configurator-and-console](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) (called "the
 HLD" below); this document is how the webapp is built on them.
 
@@ -167,7 +168,9 @@ In waves, each gated on its Foundry slice, as
 |---|---|
 | 0 transport extraction | implemented 2026-12-08 (section 1.1) |
 | 1 read-only Configurator and Console | implemented 2026-12-09 (section 9) |
-| 2 to 7 | not started |
+| 2 durable views | not started |
+| 3 agent editing | implemented 2026-12-09 (section 10) |
+| 4 to 7 | not started |
 
 ## 9. Wave 1: the read-only Configurator and Console
 
@@ -353,4 +356,187 @@ that need them.
     once built for a prefix (`/ops/foundry/`). The configuration is answered only at the base's
     `foundry-config.js`, so a page that asked anywhere else would refuse to start. Its
     settings are all required: `UNFURL_FOUNDRY_SECURED_URL`, `UNFURL_FOUNDRY_SECURED_TOKEN`, `UNFURL_FOUNDRY_OPEN_URL`,
-    `UNFURL_FOUNDRY_TENANT`, `UNFURL_FOUNDRY_AGENT` and `UNFURL_FOUNDRY_COMPOSITION`.
+    `UNFURL_FOUNDRY_TENANT`, `UNFURL_FOUNDRY_AGENT` and `UNFURL_FOUNDRY_COMPOSITION`, and from wave 3
+    `UNFURL_FOUNDRY_READONLY_URL` (section 10.7).
+
+## 10. Wave 3: agent editing
+
+Built on Foundry Phase 10 slice 3 (Foundry
+[LLD-agent-configurator-and-console 10.1](../../unfurl-foundry/docs/LLD-agent-configurator-and-console.md)). The
+Configurator edits an agent as a draft of Foundry's create request and saves it as a new version. Every rule is
+Foundry's: the webapp sends the draft to the dry-run validate route and shows what comes back. It holds no validation
+rules of its own.
+
+### 10.1 What wave 3 serves
+
+| Route (under the webapp's base path) | Screen | Foundry routes (permission) |
+|---|---|---|
+| `/configurator/agents/new` | a new agent's draft | `POST /management/agents/validate`, `POST /management/agents` (`foundry.agent.create`); `GET /management/providers` (`foundry.provider.read`), `GET /management/tools` (`foundry.tool.read`), `GET /management/agents` |
+| `/configurator/agents/:ref/edit` | a draft derived from an existing agent version | as above, plus `GET /management/agents/{ref}/definition` (`foundry.agent.create`) |
+| Run, from either | saves the draft, starts it and opens its run | `POST /management/agents`, then `POST /management/agents/start` (`foundry.agent.start`) |
+
+- **Where editing is offered.** Authoring is served exactly when the profile's `routes` include
+  `POST /management/agents` (the composition binds an `agent-definition-store`). The agent screen and the
+  Configurator's home then offer "Edit as a new version" (a created agent), "Save as new" (a deployment agent) and
+  "New agent". Without the route, each shows the reason instead: "This Foundry's composition has no agent definition
+  store, so agents are read-only here." If the profile cannot be read, that failure is shown, and the editor's own
+  routes decide.
+- **Deployment agents are never edited in place.** "Save as new" opens a draft from the deployment agent's source;
+  Foundry refuses its identity (`AGENT_DEPLOYED` at `/definition/version`) until the author gives it a new id or
+  version, and the draft shows that issue on the version field.
+- **Input policies are shown, not chosen.** Foundry has no input-policy listing until slice 7
+  (`GET /management/input-policies`). The input-policy panel lists the draft's `inputPolicyRefs` (so a source that has
+  them is kept), and says why no policy can be added: "This Foundry does not list input policies." Adding them comes
+  with wave 7.
+
+### 10.2 `foundry-client` additions
+
+- **Calls:**
+  - `agentSource(ref)`;
+  - `validateAgent(request)`;
+  - `createAgent(request)`;
+  - `startAgent(agentRef, input)`;
+  - `providers()`;
+  - `tools()`.
+
+  `request` is the create request, `{definition, prompts, tools}`. `FOUNDRY_OPERATIONS` gains each one with its
+  method, path and permission, checked against the recorded `/openapi.json` like the rest.
+- **Types** mirror Foundry's records:
+  - `FoundryAgentRequest`: `definition` (the agent definition as JSON, kept as the author's map so fields the editor
+    has no panel for survive), `prompts` (template id to Markdown) and `tools` (`FoundryToolSpec {name, endpoint,
+    method, timeoutSeconds, protectedService}`).
+  - `FoundryDraftIssue {code, path, message}`, where `path` is an RFC 6901 JSON Pointer into the request.
+  - `FoundryAgentValidation {valid, issues, view}`, where `view` is the agent view (`source: "draft"`) exactly when
+    `valid`.
+  - `FoundryAgentSource {agentRef, source, digest, definition, prompts, tools}`.
+  - `FoundryCreatedAgent {agentRef, tenantId, digest, source, created}`.
+  - `FoundryProviderStatus {name, binding, ...}` and `FoundryToolRegistryStatus {toolCount, bindings: [{name,
+    binding, bindingType, reference}]}`.
+- **Refusals carry their issues.** `FoundryApiError.issues` is the envelope's `issues` array (empty when absent). A
+  `400`, or a `409` such as `AGENT_VERSION_EXISTS`, names every problem with its path.
+- `servesAgentAuthoring(profile)` is true when the profile's `routes` include `POST /management/agents`.
+
+### 10.3 The draft and its store
+
+- **The draft** (`AgentDraft`) is the create request being edited, with where it came from: `{sourceRef, request}`.
+  `sourceRef` is the version it was derived from (null for a new agent). Edits replace values at JSON
+  Pointers of the request (`setAt`, `removeAt`), immutably. Keys the editor does not know, such as a deployment
+  agent's `metadata.contextPolicy`, pass through unchanged.
+- **The draft store** (Repository, Port over the host's `Storage`) keeps one draft per tenant and source in
+  `sessionStorage`, under `unfurl.foundry.draft:<tenant>:<sourceRef or "new">`. A draft survives a reload and
+  navigation within the tab, and is removed once it is saved (only if the kept draft is the one saved: 10.6). The lifecycle passes `window.sessionStorage`; tests
+  pass an in-memory `Storage`. Opening an editor with a kept draft restores it and says so, with "Discard the draft",
+  which reloads it from its source.
+- **A new agent** starts with one phase `main` using the first listed model as `defaultModelRef`, a prompt `main` the
+  draft brings (empty), and no tools. It has no context policy: the author chooses its token allocation, and until
+  then Foundry's `CONTEXT_POLICY_INVALID` stands on that field. The editor fills in no setting on the author's behalf.
+
+### 10.4 The editor
+
+- **Identity.** `id` and `version`. When the draft came from an existing version, the version field starts empty, so
+  saving always makes a new version.
+- **Phases.** The phase list adds, renames and removes phases. A rename updates every reference to the phase (other
+  phases' `dependencies`, and `edges` `from` and `to`). Each phase edits its dependencies, chosen from the other
+  phases, and the conditional edges leaving it (`to`, and `when.expression`, or none). The phase graph is drawn from
+  the last view the validate route returned.
+- **Stage panels** (HLD 5.1). The selected phase's loop is drawn from that view, and one panel per stage edits
+  exactly the fields that table names:
+
+  | Stage | Fields |
+  |---|---|
+  | Input policy | `inputPolicyRefs` (agent level; shown, see 10.1) |
+  | Build context | `promptTemplateRef`, the prompt's text when the draft brings it, `ragQueryRef`, `skillRefs`, `input` (JSON); and, for the whole agent, `metadata.contextPolicy` (`tokenAllocation`, `retainToolResults`, `retainProvenance`), which a start requires |
+  | Reason / plan | `modelRef` from `GET /management/providers`, or the agent's `defaultModelRef` |
+  | Tool policy / approval | `allowedToolRefs`, chosen from the deployment's tools (`GET /management/tools`), the tools the draft brings, and agents as tools (`agent:<id>@<version>` from `GET /management/agents`); with an agent tool, `delegationPolicy.maxDepth` |
+  | Tool execution | the tools the draft brings: `name`, `endpoint`, `method`, `timeoutSeconds`, `protectedService` |
+  | Sanitise observation | none: the deployment's interceptors, shown with the view's summary |
+  | Output validation | `outputSchemaRef`, `semanticValidatorRef` |
+  | Budget / stop | none here: its limit is on the `budget-stop` edge |
+  | Release | `outputMapping` (JSON) |
+  | Safe failure and audit | none: always present |
+
+- **Back-edge limits** are edited on the edge itself (HLD 5.2), beside the loop picture. Shape version 1 has four
+  back edges, and each is listed with its limit:
+  - `tool-round`: the phase's `maxToolIterations`;
+  - `correction`: the phase's `correctionPolicy` (`maxAttempts`, `maxDurationMillis`, `exhaustionAction` `FAIL` or
+    `ESCALATE`, with no preselected value);
+  - `turn`: `metadata.mode_policies.harness.max_turns_default` (or the `modePolicies` / `maxTurnsDefault` spelling
+    when the draft already uses it, as Foundry reads both);
+  - `budget-stop`: the agent's `budgetPolicy` (`defaultBudgetUsd`, `maxBudgetUsd`, `maxPromptTokens`,
+    `maxCompletionTokens`, `maxTotalTokens`).
+
+  Foundry's view draws an edge only while its limit lets the loop take it (a phase with tools, corrections above
+  zero, more than one turn, a ceiling or tenant budgets). An edge the view does not draw is listed as "not taken"
+  with its limit still editable; once set, the next validate answer draws it.
+- **The definition as JSON.** A panel shows the whole draft definition as JSON and accepts an edited copy. It covers
+  settings without a panel (for example `metadata`). JSON that does not parse is refused in place, and the draft is
+  unchanged.
+- **Unavailable stages** keep the view's reason as visible text (section 4).
+
+### 10.5 Validation as you edit
+
+- **Debounced.** Each change to the draft is sent to `POST /management/agents/validate` 400 ms after the last edit.
+  An answer for an older draft is dropped. While a request is outstanding the status says "Checking…".
+- **Issues land on their element** (Notification, from the server). Every field the editor renders is identified by
+  the JSON Pointer it edits, and `issueTarget(path, targets)` picks the field whose pointer is the longest prefix of
+  the issue's path. For example `/definition/phases/0/dependencies/1` lands on phase 0's dependencies field, and
+  `/tools/2/endpoint` on that tool's endpoint. An issue no field claims lands on the draft as a whole. Every issue is
+  also listed in one panel, so none is ever only on a field the author cannot see. A phase or stage holding an issue
+  is marked in its list.
+- **The picture follows the answer.** A valid answer's view redraws the phase graph and the loop. An invalid draft
+  keeps the last valid view, marked "as last validated".
+- **Validation unavailable.** If the validate route cannot be reached or refuses (for example a `403` naming
+  `foundry.agent.create`), the reason is shown and saving is disabled. Nothing is decided locally.
+
+### 10.6 Save and run
+
+- **Save** posts the draft to `POST /management/agents`. A `201` or `200` removes the draft from the store and opens
+  the saved version. A `400` places its issues as validation does.
+- **A save never loses a newer edit:**
+  - While a save or run is in flight, the draft is frozen. Its fields, the run input and Discard are disabled, and
+    the editor refuses any change, so what is saved is what is on the screen.
+  - On success, the store removes the kept draft only if it is the draft that was saved (`DraftStore.settle`). A
+    newer draft, kept by another editor of the same source while the save was in flight (the author navigated away
+    and came back), stays.
+  - An editor that has been left does not navigate when its save answers. A `409` (`AGENT_VERSION_EXISTS`,
+  `AGENT_VERSION_DELETED` or `AGENT_DEPLOYED`) keeps the draft, places the issue on the version field, and asks for a
+  new version string. Nothing is overwritten.
+- **Run** saves the draft as Save does, then starts the saved version with `POST /management/agents/start`, giving
+  the run input the author entered as JSON, and opens the run in the Console. A start refusal is shown with its
+  permission, and the saved version stays saved.
+- **Saving needs a valid draft:** the last validate answer for the current draft was `valid`.
+
+### 10.7 Tests (wave 3)
+
+- **Client:**
+  - each new call's method, path, body and decoded answer, against fixtures recorded from Foundry built from slice 3;
+  - `FoundryApiError.issues` from a refused create;
+  - the new `FOUNDRY_OPERATIONS` entries found in the recorded `/openapi.json`.
+- **Draft model:** `setAt` and `removeAt` keep unknown keys; a phase rename updates dependencies and edges;
+  `issueTarget` picks the longest prefix and falls back to the draft.
+- **Draft store:** keyed by tenant and source, restored after a remount, removed after a save; `settle` keeps a
+  kept draft that differs from the saved one.
+- **Save in flight:** with a delayed create answer, the fields are disabled and a change is refused until it answers;
+  a draft kept by a second editor of the same source during the first editor's save survives that save.
+- **Editor**, replaying the recordings in both identity paths:
+  - the validate answer's issues land on the named fields and are all listed;
+  - a valid answer redraws the picture;
+  - a save conflict keeps the draft and asks for a new version;
+  - the read-only reasons for a deployment agent ("Save as new") and for a profile without the store;
+  - Run saves, starts and opens the run.
+- **Real Foundry:** fixtures recorded from Foundry built from slice 3 with an `AGENT_DEFINITION_STORE` bound, in both
+  identity paths, and a profile without the store for the read-only reason; the only edit to a recording replaces the
+  local deployment root in registry locations with `<deployment-root>`. `scripts/verify-foundry-webapp.mjs` edits,
+  validates, saves and runs an agent in Chromium against those servers, on both identity paths, hosted and standalone.
+  The secured and open Foundries must bind an `AGENT_DEFINITION_STORE`, and the token needs `foundry.agent.create`.
+  On each mount the gate:
+  - opens New agent and waits for Foundry's issues on the id, the prompt and the context policy, with Save disabled;
+  - fills those fields until Foundry accepts the draft and the picture is drawn, then saves, holding the create
+    request until it has seen the fields and the run input disabled;
+  - edits the saved agent as a new version, reloads, and finds the draft restored;
+  - saves a different 1.1.0 directly through Foundry first (another prompt: Foundry answers an identical save as already
+    made), so the editor's save meets a real `409`, and checks that the
+    draft is kept (also across another reload);
+  - saves under another version and runs it, and waits for the run to complete in the Console.
+  A third Foundry, without the store (`UNFURL_FOUNDRY_READONLY_URL`, open), shows the read-only reason on the
+  Configurator, on an agent and on `/configurator/agents/new`, with no editor.

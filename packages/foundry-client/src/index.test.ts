@@ -10,7 +10,9 @@ import {
   instantToDate,
   isTerminalRunStatus,
   parseExactRef,
+  servesAgentAuthoring,
   servesCompositionViews,
+  type FoundryAgentRequest,
   type FoundryProfile
 } from "./index.js";
 
@@ -24,9 +26,17 @@ type Recorded = {
 
 const RECORDED = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice1-recorded.json", import.meta.url), "utf8")) as Record<string, Recorded>;
 
-/** Lookup helper: one recorded answer by name. */
-function recorded(name: string): Recorded {
-  const entry = RECORDED[name];
+/**
+ * The answers recorded from Foundry built from Phase 10 slice 3 (fixtures/foundry-slice3-recorded.json), with the request
+ * bodies that were sent; looked up as `slice3:<name>`, since their names repeat slice 1's.
+ */
+const SLICE3 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice3-recorded.json", import.meta.url), "utf8")) as Record<string, Recorded & {
+  readonly request: { readonly body?: unknown };
+}>;
+
+/** Lookup helper: one recorded answer by name (`slice3:` for the slice-3 recordings). */
+function recorded(name: string): Recorded & { readonly request: { readonly body?: unknown } } {
+  const entry = name.startsWith("slice3:") ? SLICE3[name.slice("slice3:".length)] : RECORDED[name];
   assert.ok(entry, `recorded fixture ${name}`);
   return entry;
 }
@@ -126,9 +136,80 @@ describe("createFoundryClient, identity not in the contract", () => {
   });
 });
 
+describe("agent editing (wave 3)", () => {
+  /** A client over one recorded slice-3 answer, on the recording's identity path. */
+  function client3(name: string) {
+    const replayed = replay(`slice3:${name}`);
+    const secured = name.startsWith("secured.");
+    return { ...replayed, client: createFoundryClient({ baseUrl: "https://foundry.test", fetch: replayed.fetch, tenantId: "tenant-air", userId: "operator",
+      ...(secured ? { getAccessToken: async () => "token-1" } : {}) }) };
+  }
+
+  it("sends each editing call's method, path and body, and decodes the recorded answers, on both identity paths", async () => {
+    for (const path of ["secured", "open"] as const) {
+      const cases: [string, (client: ReturnType<typeof createFoundryClient>) => Promise<unknown>][] = [
+        [`${path}.agentSource.created`, client => client.agentSource("answerer@1.0.0")],
+        [`${path}.agentSource.deployment`, client => client.agentSource("air-agent@1.0.0")],
+        [`${path}.validate.valid`, client => client.validateAgent(recorded(`slice3:${path}.validate.valid`).request.body as FoundryAgentRequest)],
+        [`${path}.validate.issues`, client => client.validateAgent(recorded(`slice3:${path}.validate.issues`).request.body as FoundryAgentRequest)],
+        [`${path}.create`, client => client.createAgent(recorded(`slice3:${path}.create`).request.body as FoundryAgentRequest)],
+        [`${path}.agentStart.created`, client => client.startAgent("answerer@1.0.0", { userMessage: "hello" })],
+        [`${path}.providers`, client => client.providers()],
+        [`${path}.tools`, client => client.tools()]
+      ];
+      for (const [name, invoke] of cases) {
+        const { client, sent } = client3(name);
+        const expected = recorded(`slice3:${name}`);
+        assert.deepEqual(await invoke(client), expected.body, name);
+        assert.equal(sent[0]?.url, `https://foundry.test${expected.request.path}`, name);
+        assert.equal(sent[0]?.init?.method, expected.request.method, name);
+        if (expected.request.body !== undefined) assert.deepEqual(JSON.parse(String(sent[0]?.init?.body)), expected.request.body, name);
+        assert.equal(sent[0]?.init?.headers?.["X-Unfurl-Tenant"], path === "open" ? "tenant-air" : undefined, name);
+      }
+    }
+    const valid = recorded("slice3:secured.validate.valid").body as { valid: boolean; view: { source: string } };
+    assert.equal(valid.valid, true);
+    assert.equal(valid.view.source, "draft");
+  });
+
+  it("carries a refused save's issues, each at its element", async () => {
+    for (const [name, status, code] of [["secured.create.invalid", 400, "INVALID_REQUEST"], ["secured.create.conflict", 409, "AGENT_VERSION_EXISTS"],
+      ["open.create.conflict", 409, "AGENT_VERSION_EXISTS"]] as const) {
+      const { client } = client3(name);
+      await assert.rejects(client.createAgent(recorded(`slice3:${name}`).request.body as FoundryAgentRequest), (error: unknown) => {
+        assert.ok(error instanceof FoundryApiError);
+        assert.equal(error.status, status, name);
+        assert.equal(error.code, code, name);
+        assert.deepEqual(error.issues, (recorded(`slice3:${name}`).body as { issues: unknown }).issues, name);
+        assert.equal(error.permission, "foundry.agent.create");
+        return true;
+      });
+    }
+    const conflict = recorded("slice3:secured.create.conflict").body as { issues: { path: string }[] };
+    assert.deepEqual(conflict.issues.map(issue => issue.path), ["/definition/version"]);
+    const forbidden = client3("secured.validate.forbidden");
+    await assert.rejects(forbidden.client.validateAgent(recorded("slice3:secured.validate.forbidden").request.body as FoundryAgentRequest),
+      (error: unknown) => error instanceof FoundryApiError && error.status === 403 && error.issues.length === 0
+        && foundryErrorMessage(error).includes("foundry.agent.create"));
+  });
+
+  it("knows whether a profile serves agent authoring, from its routes", () => {
+    assert.ok(servesAgentAuthoring(recorded("slice3:secured.profile").body as FoundryProfile));
+    assert.ok(servesAgentAuthoring(recorded("slice3:open.profile").body as FoundryProfile));
+    assert.ok(!servesAgentAuthoring(recorded("slice3:readonly.profile").body as FoundryProfile));
+    assert.equal(recorded("slice3:readonly.agentSource").status, 404);
+  });
+
+  it("refuses to start without an agent reference, before sending", async () => {
+    const { client, sent } = client3("secured.agentStart.created");
+    await assert.rejects(client.startAgent(" ", {}), /agentRef is required/);
+    assert.equal(sent.length, 0);
+  });
+});
+
 describe("route table", () => {
-  it("matches Foundry's served OpenAPI: every method, path and permission", () => {
-    const openapi = recorded("secured.openapi").body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
+  it("matches Foundry's served OpenAPI (slice 3): every method, path and permission", () => {
+    const openapi = recorded("slice3:secured.openapi").body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
     for (const [name, operation] of Object.entries(FOUNDRY_OPERATIONS)) {
       const documented = openapi.paths[operation.path]?.[operation.method.toLowerCase()];
       assert.ok(documented, `${name}: ${operation.method} ${operation.path} is served`);

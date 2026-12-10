@@ -78,7 +78,7 @@ export function startStandalone(element: HTMLElement, value: unknown, basePath: 
   const { config } = resolution;
   root.render(
     <BrowserRouter basename={basePath}>
-      <FoundryApp session={{ client: standaloneClient(config), tenantId: config.tenantId, userId: config.userId }} />
+      <FoundryApp session={{ client: standaloneClient(config), tenantId: config.tenantId, userId: config.userId, drafts: window.sessionStorage }} />
     </BrowserRouter>
   );
   return true;

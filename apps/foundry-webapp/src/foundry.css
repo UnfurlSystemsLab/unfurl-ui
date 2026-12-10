@@ -58,3 +58,5 @@
 .foundry-arrow-head { fill: #64748b; }
 .foundry-run-status { font-weight: 600; }
 .foundry-phase-status { font-weight: 600; margin: 0 0 8px; }
+/* The editor's fields, disabled together while a save is in flight; the fieldset adds no box of its own. */
+.foundry-editor-fields { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }

@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { parseExactRef, servesCompositionViews } from "@unfurl/foundry-client";
+import { parseExactRef, servesAgentAuthoring, servesCompositionViews } from "@unfurl/foundry-client";
 import { useFoundrySession } from "../FoundryContext.js";
 import { useLoad } from "../hooks.js";
 import { FailureNotice } from "../parts.js";
-import { agentPath, compositionPath, runPath } from "../paths.js";
+import { NEW_AGENT_PATH, agentPath, compositionPath, runPath } from "../paths.js";
+import { READ_ONLY_REASON } from "./AgentEditorScreen.js";
 
 /**
  * The Configurator's first screen (LLD 9.1): the tenant's agents from Foundry, the compositions section (opened by
@@ -19,6 +20,9 @@ export function ConfiguratorHome() {
       <header className="foundry-header"><h1>Configurator</h1><p>Agents and orchestrations of tenant {tenantId}.</p></header>
       <section className="foundry-panel" aria-label="Agents">
         <h2>Agents</h2>
+        {profile.state === "loaded" && (servesAgentAuthoring(profile.value)
+          ? <p className="foundry-actions"><Link to={NEW_AGENT_PATH}>New agent</Link></p>
+          : <p className="foundry-note" role="note">{READ_ONLY_REASON}</p>)}
         {agents.state === "loading" && <p>Loading agents…</p>}
         {agents.state === "failed" && <FailureNotice error={agents.error} action="Agents could not be listed" />}
         {agents.state === "loaded" && (agents.value.length === 0 ? <p>This tenant has no agents.</p> : (
