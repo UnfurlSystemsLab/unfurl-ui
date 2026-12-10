@@ -1,18 +1,24 @@
 import { Link, useParams } from "react-router-dom";
-import type { FoundryCompositionView } from "@unfurl/foundry-client";
+import { servesCompositionAuthoring, type FoundryCompositionView } from "@unfurl/foundry-client";
+import { isOfferedPattern } from "../compositionDraft.js";
 import { patternLayout } from "@unfurl/graph-layout";
 import { FlowPicture } from "../FlowPicture.js";
 import { useFoundrySession } from "../FoundryContext.js";
 import { useLoad } from "../hooks.js";
 import { FailureNotice } from "../parts.js";
-import { CONFIGURATOR_PATH, agentPath } from "../paths.js";
+import { CONFIGURATOR_PATH, agentPath, editCompositionPath } from "../paths.js";
+import { COMPOSITION_READ_ONLY_REASON, patternNotOfferedReason } from "./CompositionEditorScreen.js";
 import { compositionFlow, type OverlayMark } from "../views.js";
 
-/** A composition version's canvas in the Configurator (LLD 3 and 9.1). Read-only in wave 1. */
+/**
+ * A composition version's canvas in the Configurator (LLD 3, 9.1 and 11.1), with "Edit as a new version" (a created
+ * composition) or "Save as new" (a deployment composition) where composition authoring is served, and the reason where not.
+ */
 export function CompositionScreen() {
   const { ref = "" } = useParams();
   const { client, tenantId } = useFoundrySession();
   const view = useLoad(`composition-view:${tenantId}:${ref}`, () => client.compositionView(ref));
+  const profile = useLoad(`profile:${tenantId}`, () => client.profile());
   return (
     <div className="foundry-page">
       <header className="foundry-header">
@@ -23,6 +29,11 @@ export function CompositionScreen() {
       {view.state === "failed" && <FailureNotice error={view.error} action={`The view of ${ref} could not be read`} />}
       {view.state === "loaded" && <>
         <p className="foundry-meta">Source: {view.value.source}. Pattern: {view.value.pattern}. Digest: <code>{view.value.digest}</code></p>
+        {profile.state === "loaded" && (!servesCompositionAuthoring(profile.value)
+          ? <p className="foundry-note" role="note">{COMPOSITION_READ_ONLY_REASON}</p>
+          : !isOfferedPattern(view.value.pattern)
+            ? <p className="foundry-note" role="note">{patternNotOfferedReason(view.value.pattern)}</p>
+            : <p className="foundry-actions"><Link to={editCompositionPath(ref)}>{view.value.source === "deployment" ? "Save as new" : "Edit as a new version"}</Link></p>)}
         <CompositionCanvas view={view.value} />
       </>}
     </div>

@@ -5,12 +5,12 @@ import { readWholeHistory } from "../history.js";
 import { useLoad, useWatchedRun } from "../hooks.js";
 import { CountersTable, FailureNotice, HistorySourceNote, TimelineTable, When } from "../parts.js";
 import { CONFIGURATOR_PATH, compositionPath } from "../paths.js";
-import { runOverlay } from "../views.js";
+import { routerOutcome, runOverlay, type RouterOutcome } from "../views.js";
 import { CompositionCanvas } from "./CompositionScreen.js";
 
 /**
- * A composition run in the Console (LLD 9.1 and 9.4), drawn from its history's content-free summary: the canvas with each
- * task's status, the counters and the timeline. The query route is not used, because its checkpoint carries the run's
+ * A composition run in the Console (LLD 9.1, 9.4 and 11.6), drawn from its history's content-free summary: the router's
+ * outcome (a `ROUTER` only), the canvas with each task's status, the counters and the timeline. The query route is not used, because its checkpoint carries the run's
  * input. While the run is not terminal it is re-read with backoff.
  */
 export function CompositionRunScreen() {
@@ -51,7 +51,7 @@ export function CompositionRunScreen() {
   );
 }
 
-/** The composition's canvas with the run's task statuses. */
+/** The composition's canvas with the run's task statuses and, for a `ROUTER`, the Routing panel (LLD 11.6). */
 function RunCanvas({ history }: { readonly history: FoundryHistory<FoundryCompositionRunSummary> }) {
   const { client, tenantId } = useFoundrySession();
   const ref = history.run.compositionRef;
@@ -59,5 +59,40 @@ function RunCanvas({ history }: { readonly history: FoundryHistory<FoundryCompos
   if (view.state === "loading") return <p>Loading the composition's view…</p>;
   if (view.state === "failed") return <FailureNotice error={view.error} action={`The view of ${ref} could not be read`} />;
   const overlay = runOverlay(history.run.tasks.map(task => ({ id: task.taskId, status: task.status, errorCode: null })));
-  return <CompositionCanvas view={view.value} overlay={overlay} />;
+  const routing = routerOutcome(view.value, history.run);
+  return <>
+    {routing && <RoutingPanel outcome={routing} errorMessage={history.run.errorMessage} />}
+    <CompositionCanvas view={view.value} overlay={overlay} />
+  </>;
+}
+
+/**
+ * The Routing panel (LLD 11.6): what the router decided, the classifier's status, and each branch with its condition (or
+ * "fallback") and whether it was chosen. Foundry's own message stands under a routing refusal.
+ */
+export function RoutingPanel({ outcome, errorMessage }: { readonly outcome: RouterOutcome; readonly errorMessage: string | null }) {
+  return (
+    <section className="foundry-panel" aria-label="Routing">
+      <h2>Routing</h2>
+      <p className="foundry-status" role="status">{outcome.decision}.</p>
+      {outcome.decision.endsWith("the run failed") && errorMessage && <p className="foundry-meta">Foundry: {errorMessage}</p>}
+      <table className="foundry-table">
+        <thead><tr><th scope="col">Task</th><th scope="col">Role</th><th scope="col">Condition</th><th scope="col">Status</th><th scope="col">Outcome</th></tr></thead>
+        <tbody>
+          <tr>
+            <th scope="row">{outcome.classifier.taskId}</th><td>classifier</td><td></td><td>{outcome.classifier.status}</td><td></td>
+          </tr>
+          {outcome.branches.map(branch => (
+            <tr key={branch.taskId} className={`foundry-branch-${branch.outcome.replace(" ", "-")}`}>
+              <th scope="row">{branch.taskId}</th>
+              <td>{branch.fallback ? "fallback" : "branch"}</td>
+              <td>{branch.fallback ? "runs only when no branch matched" : branch.condition ?? ""}</td>
+              <td>{branch.status}</td>
+              <td>{branch.outcome}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
 }

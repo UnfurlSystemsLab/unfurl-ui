@@ -134,8 +134,33 @@ describe("patternLayout", () => {
     assert.ok(ofKind(graph, "RESPONSE").y > at(graph, "response").y);
   });
 
+  it("draws ROUTER as the classifier above its branches, in definition order, ending at the gate (LLD 11.5)", () => {
+    const picture = positioned(patternLayout("ROUTER", {
+      nodes: [task("classify"), task("billing"), task("technical"), task("general")],
+      edges: [flow("classify", "billing"), flow("classify", "technical"), flow("classify", "general")]
+    }));
+
+    const row = FLOW_NODE_HEIGHT + 84;
+    assert.equal(at(picture, "classify").y, 0);
+    for (const branch of ["billing", "technical", "general"]) assert.equal(at(picture, branch).y, row);
+    assert.ok(at(picture, "billing").x < at(picture, "technical").x && at(picture, "technical").x < at(picture, "general").x);
+    assert.equal(at(picture, "classify").x, at(picture, "technical").x);
+    assert.deepEqual(picture.edges.filter(edge => edge.kind === "TO_GATE").map(edge => edge.from), ["billing", "technical", "general"]);
+    assert.equal(ofKind(picture, "GATE").y, 2 * row);
+  });
+
+  it("refuses a ROUTER whose shape is not a router, saying why, and never guesses a drawing", () => {
+    assert.deepEqual(patternLayout("ROUTER", { nodes: [task("a"), task("b")], edges: [] }),
+      { kind: "INVALID_GRAPH", reason: "a router has exactly one classifier, the only task without an incoming edge; found 2" });
+    assert.deepEqual(patternLayout("ROUTER", { nodes: [task("c"), task("a"), task("b")], edges: [flow("c", "a"), flow("c", "b"), flow("a", "b")] }),
+      { kind: "INVALID_GRAPH", reason: "branch b has 2 incoming edges; a router branch has exactly one" });
+    assert.deepEqual(patternLayout("ROUTER", { nodes: [task("c"), task("a"), task("b")], edges: [flow("c", "a"), flow("a", "b")] }),
+      { kind: "INVALID_GRAPH", reason: "branch b is reached from a; a router branch is reached from the classifier c" });
+    assert.equal(patternLayout("ROUTER", { nodes: [task("c")], edges: [flow("c", "z")] }).kind, "INVALID_GRAPH");
+  });
+
   it("answers the patterns it does not draw yet", () => {
-    for (const pattern of ["ROUTER", "SUPERVISOR", "HANDOFF"]) {
+    for (const pattern of ["SUPERVISOR", "HANDOFF"]) {
       assert.deepEqual(patternLayout(pattern, { nodes: [task("a")], edges: [] }), { kind: "UNSUPPORTED_PATTERN", pattern });
     }
   });

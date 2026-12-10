@@ -4,15 +4,21 @@
 // The standalone page is the production build (vite build, then vite preview), at / and under /ops/foundry/.
 //
 // The Foundries are the caller's; this script starts one agent run and one composition run on each, through Foundry's own
-// routes, so the Console has runs to draw. The secured and open Foundries must have an agent definition store: on each
-// mount the gate creates agents named gate-<mount>-<time> through the editor (and one version directly, for the save
-// conflict) and runs one, so the token also needs the create permission. Configuration (all required, nothing is defaulted):
+// routes, so the Console has runs to draw. The secured and open Foundries must bind an agent definition store and a
+// composition definition store (Foundry from Phase 10 slice 4): on each mount the gate creates agents named
+// gate-<mount>-<time> through the editor (and one version directly, for the save conflict) and runs one, and creates a
+// ROUTER composition of the same name through the composition editor and runs it (wave 4, LLD 11.7). Configuration (all
+// required, nothing is defaulted):
 //   UNFURL_FOUNDRY_SECURED_URL   a Foundry whose contract has identity (secured profile)
-//   UNFURL_FOUNDRY_SECURED_TOKEN a bearer token it accepts for the tenant, with the discover, read and start permissions
+//   UNFURL_FOUNDRY_SECURED_TOKEN a bearer token it accepts for the tenant, with the discover, read, start and create
+//                                permissions for agents and for compositions (foundry.composition.discover, .create,
+//                                .start and .read among them)
 //   UNFURL_FOUNDRY_OPEN_URL      a Foundry whose contract has no identity (runtime profile)
-//   UNFURL_FOUNDRY_READONLY_URL  a Foundry without identity whose composition has no agent definition store
+//   UNFURL_FOUNDRY_READONLY_URL  a Foundry without identity whose composition binds neither definition store, so agents
+//                                and compositions are both read-only there
 //   UNFURL_FOUNDRY_TENANT        the tenant the token names, and the tenant sent to the open Foundry
-//   UNFURL_FOUNDRY_AGENT         an agent both serve (exact id@version)
+//   UNFURL_FOUNDRY_AGENT         an agent both serve (exact id@version); its output carries assistantMessage, which the
+//                                gate's router branches on
 //   UNFURL_FOUNDRY_COMPOSITION   a GRAPH composition both serve (exact id@version)
 // Run after `npm run typecheck` (the manifest is read from the compiled webapp): npm run test:browser:foundry
 import { chromium } from "playwright";
@@ -139,10 +145,9 @@ async function checkScreens(page, root, runs, identity) {
   await page.locator("svg.foundry-flow").first().waitFor();
   await page.getByRole("table").filter({ hasText: "Stages" }).first().waitFor();
 
-  // A composition opened by its exact reference from the Configurator, drawn on its canvas.
+  // A composition opened from the Configurator's list (Foundry lists compositions from slice 4), drawn on its canvas.
   await page.goto(root);
-  await page.getByLabel("Composition (id@version)").fill(COMPOSITION);
-  await page.getByRole("button", { name: "Open composition" }).click();
+  await page.getByRole("region", { name: "Compositions" }).getByRole("link", { name: COMPOSITION, exact: true }).click();
   await page.getByRole("heading", { name: `Composition ${COMPOSITION}` }).waitFor();
   // The heading is drawn at once; the canvas once Foundry's view arrives.
   await page.locator("g.foundry-node-task").first().waitFor();
@@ -173,6 +178,7 @@ function field(page, pointer) {
 
 const CONTEXT_POLICY = "/definition/metadata/contextPolicy";
 const READ_ONLY_REASON = "This Foundry's composition has no agent definition store, so agents are read-only here.";
+const COMPOSITION_READ_ONLY_REASON = "This Foundry's composition has no composition definition store, so compositions are read-only here.";
 
 /** Calls one Foundry route directly, on the identity path given, and answers the parsed body; a refusal stops the gate. */
 async function foundryCall(base, identity, method, path, body) {
@@ -264,7 +270,63 @@ async function checkEditing(page, root, base, identity, mount) {
   assert.deepEqual(Object.values(other.prompts), ["Another author's prompt."], "the conflict overwrote nothing");
 }
 
-/** A Foundry without an agent definition store: every editing entry point shows the read-only reason instead. */
+/**
+ * Composition editing (LLD 11, wave 4) against a real Foundry with a composition definition store: a new ROUTER whose
+ * issues Foundry places on the routing fields, built field by field (a classifier and two branches running the gate's
+ * agent, a condition on each branch, maxBranches and onNoRoute chosen) until Foundry accepts it and the canvas is drawn;
+ * then saved, started and opened in the Console, which shows the router's outcome once the run completes: the branch whose
+ * condition holds chosen, the other not chosen. `mount` names the composition so each mount and each run makes its own.
+ */
+async function checkCompositionEditing(page, root, base, identity, mount) {
+  const id = `gate-${mount}-${Date.now().toString(36)}`;
+  await page.goto(root);
+  await page.getByRole("link", { name: "New ROUTER composition", exact: true }).click();
+  await page.getByRole("heading", { name: "New ROUTER" }).waitFor();
+
+  // The new router as the editor starts it: neither onNoRoute nor maxBranches is chosen, and Foundry says so on each.
+  await field(page, "/definition/routing/onNoRoute").getByText(/\(ROUTING_INVALID\)/).waitFor();
+  await field(page, "/definition/routing/maxBranches").getByText(/\(ROUTING_INVALID\)/).waitFor();
+  assert.equal(await field(page, "/definition/routing/onNoRoute").locator("select").inputValue(), "", "onNoRoute starts unchosen");
+  assert.ok(await page.getByRole("button", { name: "Save", exact: true }).isDisabled(), "a draft with issues cannot be saved");
+
+  // The classifier and two branches, each running the gate's agent.
+  await field(page, "/definition/id").locator("input").fill(id);
+  const tasks = page.getByRole("region", { name: "Tasks" });
+  await tasks.getByRole("button", { name: "branch-1", exact: true }).click();
+  await page.getByLabel("Task id", { exact: true }).fill("accept");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page.getByLabel("New task id").fill("escalate");
+  await page.getByRole("button", { name: "Add branch", exact: true }).click();
+  for (const [index, task] of ["classify", "accept", "escalate"].entries()) {
+    await tasks.getByRole("button", { name: task, exact: true }).click();
+    await field(page, `/definition/tasks/${index}/target/agentRef`).locator("select").selectOption(AGENT);
+  }
+  // The branches' conditions, on what the classifier answered; exactly one holds.
+  await field(page, "/definition/edges/0/when").locator("input").fill("tasks.classify.output.assistantMessage != null");
+  await field(page, "/definition/edges/1/when").locator("input").fill("tasks.classify.output.assistantMessage == null");
+  await field(page, "/definition/routing/maxBranches").locator("input").fill("1");
+  await field(page, "/definition/routing/onNoRoute").locator("select").selectOption("FAIL");
+  await page.getByText("Foundry accepts this draft.").waitFor();
+  await page.getByRole("region", { name: "Canvas" }).locator("svg.foundry-flow").first().waitFor();
+  assert.equal(await page.locator(".foundry-field-issue").count(), 0, "no field is marked once Foundry accepts the draft");
+
+  // Saved and run: the run opens in the Console, and the routing panel says what the router decided.
+  await page.getByLabel("Run input (JSON)").fill(JSON.stringify({ userMessage: "wave 4 browser gate" }));
+  await page.getByRole("button", { name: "Save and run", exact: true }).click();
+  await page.getByText(CHECKPOINT_NOTE).waitFor();
+  await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  const routing = page.getByRole("region", { name: "Routing" });
+  await routing.getByText("Chosen: accept.").waitFor();
+  await routing.locator("tr", { hasText: "escalate" }).getByText("not chosen").waitFor();
+  const listed = await foundryCall(base, identity, "GET", "/management/compositions");
+  assert.deepEqual(listed.filter(composition => composition.ref === `${id}@1.0.0`).map(composition => `${composition.source}:${composition.pattern}`),
+    ["created:ROUTER"], `Foundry lists ${id}@1.0.0`);
+}
+
+/**
+ * A Foundry whose composition binds neither definition store: every agent and composition editing entry point shows its
+ * read-only reason instead.
+ */
 async function checkReadOnly(page, root) {
   await page.goto(root);
   await page.getByRole("heading", { name: "Configurator" }).waitFor();
@@ -277,6 +339,14 @@ async function checkReadOnly(page, root) {
   await page.goto(`${root}configurator/agents/new`);
   await page.getByText(READ_ONLY_REASON).waitFor();
   assert.equal(await field(page, "/definition/id").count(), 0, "no editor is offered");
+  // Compositions: listed and drawn, but not edited.
+  await page.goto(root);
+  await page.getByText(COMPOSITION_READ_ONLY_REASON).waitFor();
+  await page.getByRole("region", { name: "Compositions" }).getByRole("link", { name: COMPOSITION, exact: true }).waitFor();
+  assert.equal(await page.getByRole("link", { name: "New ROUTER composition", exact: true }).count(), 0);
+  await page.goto(`${root}configurator/compositions/new?pattern=ROUTER`);
+  await page.getByText(COMPOSITION_READ_ONLY_REASON).waitFor();
+  assert.equal(await field(page, "/definition/id").count(), 0, "no composition editor is offered");
 }
 
 /** The host runtime a deployment supplies, for one identity path: Foundry's manifest, its bundled loader and its grant. */
@@ -319,6 +389,7 @@ try {
     const hostedRoot = `${host}${foundryWebappManifest.webapp.routePrefix.replace(/^\/+/, "")}/`;
     await checkScreens(page, hostedRoot, foundryRuns, identity);
     await checkEditing(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
+    await checkCompositionEditing(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
     assert.equal(await page.getByRole("link", { name: "Foundry", exact: true }).count(), 1, "the host navigation offers Foundry");
     // Unmount: the host routes away, and the webapp's tree leaves the page.
     await page.evaluate(() => { history.pushState(null, "", "/components/elsewhere"); dispatchEvent(new PopStateEvent("popstate")); });
@@ -338,12 +409,14 @@ try {
       `userId: ${JSON.stringify(USER)}, ` + (identity ? `authMode: "oidc", getAccessToken: async () => ${JSON.stringify(TOKEN)} };` : `authMode: "none" };`) }));
     await checkScreens(page, standalone, foundryRuns, identity);
     await checkEditing(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
+    await checkCompositionEditing(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
     assertIdentityPath(requests, identity);
     assert.deepEqual(errors, []);
     await page.close();
   }
 
-  // A Foundry whose composition has no agent definition store: agents are read-only, and every editing entry says why.
+  // A Foundry whose composition binds neither definition store: agents and compositions are read-only, and every editing
+  // entry says why.
   const { page: readOnly, requests: readOnlyRequests, errors: readOnlyErrors } = await watchedPage(browser);
   await readOnly.route(`${standaloneReadOnly}foundry-config.js`, route => route.fulfill({ contentType: "text/javascript", body:
     `window.unfurlFoundry = { mode: "standalone", componentBaseUrl: "/foundry", themeId: "default", tenantId: ${JSON.stringify(TENANT)}, userId: ${JSON.stringify(USER)}, authMode: "none" };` }));
@@ -366,7 +439,9 @@ try {
     "refreshed; Configurator agents, loop and canvas; Console agent and composition runs drawn from checkpoints with the note; " +
     "agent editing on every mount (issues on their fields, valid picture, save with the draft frozen while it is in flight, " +
     "kept draft across reload, a real save conflict " +
-    "keeping the draft, save and run); the read-only reason without a store; unmount; and the standalone refusal of oidc " +
+    "keeping the draft, save and run); composition editing on every mount (a new router's issues on its routing fields, built " +
+    "until Foundry accepts it and the canvas is drawn, saved and run, the Console's routing panel naming the chosen branch); " +
+    "the read-only reasons without the stores; unmount; and the standalone refusal of oidc " +
     "without a token source.");
 } finally {
   await browser?.close();

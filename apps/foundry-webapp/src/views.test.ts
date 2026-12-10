@@ -1,11 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { FoundryAgentView, FoundryCompositionView, FoundryHistory, FoundryHistoryPage } from "@unfurl/foundry-client";
+import type { FoundryAgentView, FoundryCompositionRunSummary, FoundryCompositionView, FoundryHistory, FoundryHistoryPage } from "@unfurl/foundry-client";
 import { loopLayout, patternLayout } from "@unfurl/graph-layout";
 import { HISTORY_PAGE_SIZE, MAX_HISTORY_PAGES, pollDelayMs, readWholeHistory } from "./history.js";
-import { agentPath, phasePath, runPath } from "./paths.js";
+import { agentPath, editCompositionPath, newCompositionPath, phasePath, runPath } from "./paths.js";
 import { recordedBody } from "./testSupport.js";
-import { compositionFlow, limitText, loopFlow, phaseGraphFlow, runOverlay, stageLabel, unavailableStages, unconfiguredStages, wrapText } from "./views.js";
+import { FALLBACK_EDGE_LABEL, ROUTING_REFUSALS, compositionFlow, fallbackOf, limitText, routerOutcome, loopFlow, phaseGraphFlow, runOverlay, stageLabel, unavailableStages, unconfiguredStages, wrapText } from "./views.js";
 
 describe("view builders over recorded Foundry views", () => {
   it("turns the recorded loop into loop shape version 1's stages and labelled back edges", () => {
@@ -57,6 +57,28 @@ describe("view builders over recorded Foundry views", () => {
     const picture = patternLayout(view.pattern, flow);
     assert.equal(picture.kind, "POSITIONED");
     assert.ok(picture.kind === "POSITIONED" && picture.nodes.some(node => node.kind === "GATE"));
+  });
+
+  it("draws a recorded router: the classifier above its branches, each conditional edge labelled with its condition", () => {
+    const view = recordedBody<FoundryCompositionView>("slice4:secured.compositionView.created");
+    const flow = compositionFlow(view);
+    assert.deepEqual(flow.edges.map(edge => edge.label), ["tasks.classify.output.assistantMessage == 'air-gapped'",
+      "tasks.classify.output.assistantMessage != 'air-gapped'"]);
+    assert.equal(fallbackOf(view), null, "onNoRoute FAIL has no fallback");
+    const picture = patternLayout("ROUTER", flow);
+    assert.equal(picture.kind, "POSITIONED");
+    if (picture.kind !== "POSITIONED") return;
+    const row = (id: string) => picture.nodes.find(node => node.id === id)!.y;
+    assert.ok(row("classify") < row("accept"));
+    assert.equal(row("accept"), row("escalate"));
+  });
+
+  it("labels the edge into a recorded router's fallback, and marks the fallback task, from the view's routing", () => {
+    const view = recordedBody<FoundryCompositionView>("slice4:secured.compositionView.fallback");
+    assert.equal(fallbackOf(view), "escalate");
+    const flow = compositionFlow(view);
+    assert.deepEqual(flow.edges.map(edge => edge.label), ["tasks.classify.output.assistantMessage == 'never'", FALLBACK_EDGE_LABEL]);
+    assert.equal(flow.nodes.find(node => node.id === "escalate")?.detail, "air-agent@1.0.0 (fallback)");
   });
 
   it("marks run items by status, leaves pending items undrawn, and names what a tool wait waits for", () => {
@@ -121,5 +143,60 @@ describe("history reading and refresh pacing", () => {
     assert.equal(agentPath("air-agent@1.0.0"), "/configurator/agents/air-agent%401.0.0");
     assert.equal(phasePath("a@1", "x/y"), "/configurator/agents/a%401/phases/x%2Fy");
     assert.equal(runPath("composition", "r 1"), "/console/runs/compositions/r%201");
+  });
+});
+
+describe("router outcomes in runs (recorded from Foundry slice 4)", () => {
+  /** A recorded history's run summary. */
+  const runOf = (name: string) => recordedBody<FoundryHistory<FoundryCompositionRunSummary>>(name).run;
+  const view = (name: string) => recordedBody<FoundryCompositionView>(name);
+
+  for (const path of ["secured", "open"] as const) {
+    it(`says which branch the router chose, and that the other was not chosen (${path})`, () => {
+      const outcome = routerOutcome(view(`slice4:${path}.compositionView.created`), runOf(`slice4:${path}.history.routed`));
+      assert.deepEqual(outcome?.classifier, { taskId: "classify", status: "COMPLETED" });
+      assert.deepEqual(outcome?.branches.map(branch => [branch.taskId, branch.status, branch.outcome]),
+        [["accept", "COMPLETED", "chosen"], ["escalate", "SKIPPED", "not chosen"]]);
+      assert.equal(outcome?.decision, "Chosen: accept");
+    });
+
+    it(`names Foundry's NO_ROUTE_MATCHED refusal (${path})`, () => {
+      const run = runOf(`slice4:${path}.history.unroutable`);
+      assert.equal(run.errorCode, "NO_ROUTE_MATCHED");
+      const outcome = routerOutcome(view(`slice4:${path}.compositionView.unroutable`), run);
+      assert.equal(outcome?.decision, ROUTING_REFUSALS.NO_ROUTE_MATCHED);
+      assert.ok(outcome?.branches.every(branch => branch.outcome === "not chosen"));
+    });
+
+    it(`says the fallback ran when no branch matched (${path})`, () => {
+      const outcome = routerOutcome(view(`slice4:${path}.compositionView.fallback`), runOf(`slice4:${path}.history.fallback`));
+      assert.equal(outcome?.decision, "No branch matched; the fallback escalate ran");
+      assert.deepEqual(outcome?.branches.map(branch => [branch.taskId, branch.condition, branch.fallback]),
+        [["accept", "tasks.classify.output.assistantMessage == 'never'", false], ["escalate", null, true]]);
+    });
+  }
+
+  it("guesses nothing: a classifier still running chooses nothing, an unlisted branch is pending, a cancelled one is not chosen", () => {
+    const routed = view("slice4:secured.compositionView.created");
+    const running = routerOutcome(routed, { errorCode: null, tasks: [{ taskId: "classify", status: "RUNNING" }] });
+    assert.equal(running?.decision, "The classifier has not finished: no branch is chosen yet");
+    assert.deepEqual(running?.branches.map(branch => branch.outcome), ["pending", "pending"]);
+    const failed = routerOutcome(routed, { errorCode: "TASK_FAILED", tasks: [{ taskId: "classify", status: "FAILED" }] });
+    assert.equal(failed?.decision, "The classifier failed: no branch was chosen");
+    const cancelled = routerOutcome(routed, { errorCode: null, tasks: [{ taskId: "classify", status: "COMPLETED" },
+      { taskId: "accept", status: "CANCELLED" }] });
+    assert.deepEqual(cancelled?.branches.map(branch => branch.outcome), ["cancelled", "pending"]);
+    assert.equal(cancelled?.decision, "The classifier finished; no branch has started yet");
+    const limit = routerOutcome(routed, { errorCode: "ROUTE_LIMIT_EXCEEDED", tasks: [{ taskId: "classify", status: "COMPLETED" }] });
+    assert.equal(limit?.decision, "More branches matched than maxBranches allows: the run failed");
+  });
+
+  it("has no outcome for a composition that is not a router", () => {
+    assert.equal(routerOutcome(view("slice4:secured.compositionView.deployment"), runOf("slice4:secured.history.routed")), null);
+  });
+
+  it("encodes the composition editor's links", () => {
+    assert.equal(newCompositionPath("ROUTER"), "/configurator/compositions/new?pattern=ROUTER");
+    assert.equal(editCompositionPath("triage@1.0.0"), "/configurator/compositions/triage%401.0.0/edit");
   });
 });

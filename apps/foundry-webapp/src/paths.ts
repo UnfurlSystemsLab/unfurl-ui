@@ -33,3 +33,13 @@ export const NEW_AGENT_PATH = "/configurator/agents/new";
 export function editAgentPath(ref: string): string {
   return `${agentPath(ref)}/edit`;
 }
+
+/** The editor of a new composition of a pattern (LLD 11.1). */
+export function newCompositionPath(pattern: string): string {
+  return `/configurator/compositions/new?pattern=${encodeURIComponent(pattern)}`;
+}
+
+/** The editor of a draft derived from a composition version (LLD 11.1). */
+export function editCompositionPath(ref: string): string {
+  return `${compositionPath(ref)}/edit`;
+}

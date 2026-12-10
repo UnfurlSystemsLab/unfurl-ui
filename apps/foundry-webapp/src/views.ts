@@ -72,15 +72,109 @@ export function phaseGraphFlow(view: FoundryAgentView): { readonly nodes: FlowNo
   return { nodes, edges };
 }
 
-/** The composition canvas: one node per task (its agent as detail) and each edge with its condition. */
+/**
+ * View Builder: a composition's tasks and edges for `graph-layout` (LLD 9.3 and 11.5). A conditional edge is labelled with its
+ * condition; in a `ROUTER` view, the edge into the `onNoRoute` fallback is labelled "no branch matched (onNoRoute)" and the
+ * fallback's detail says "fallback", from the view's `routing`.
+ */
 export function compositionFlow(view: FoundryCompositionView): { readonly nodes: FlowNode[]; readonly edges: FlowEdge[] } {
+  const fallback = fallbackOf(view);
   return {
-    nodes: view.tasks.map(task => ({ id: task.id, label: task.id, kind: "TASK", detail: task.agentRef })),
+    nodes: view.tasks.map(task => ({ id: task.id, label: task.id, kind: "TASK",
+      detail: task.id === fallback ? `${task.agentRef} (fallback)` : task.agentRef })),
     edges: view.edges.map(edge => ({
       id: `edge:${edge.from}->${edge.to}`, from: edge.from, to: edge.to, kind: "FLOW",
-      ...(edge.when === null ? {} : { label: edge.when })
+      ...(edge.to === fallback ? { label: FALLBACK_EDGE_LABEL } : edge.when === null ? {} : { label: edge.when })
     }))
   };
+}
+
+/** The label of the edge into a router's fallback. */
+export const FALLBACK_EDGE_LABEL = "no branch matched (onNoRoute)";
+
+/** A `ROUTER` view's fallback task: `routing.onNoRoute` when it names one of the view's tasks, otherwise null (`FAIL`, or not a router). */
+export function fallbackOf(view: FoundryCompositionView): string | null {
+  if (view.pattern !== "ROUTER") return null;
+  const onNoRoute = view.routing?.onNoRoute;
+  return typeof onNoRoute === "string" && view.tasks.some(task => task.id === onNoRoute) ? onNoRoute : null;
+}
+
+/** What became of one router branch in a run: it ran (chosen), was skipped (not chosen), was cancelled, or has no answer yet. */
+export type BranchOutcome = "chosen" | "not chosen" | "cancelled" | "pending";
+
+/** One branch of a router run: its task, its condition (null for the fallback), its status and its outcome. */
+export type RouterBranch = {
+  readonly taskId: string;
+  readonly condition: string | null;
+  readonly fallback: boolean;
+  readonly status: FoundryItemStatus;
+  readonly outcome: BranchOutcome;
+};
+
+/** The router's outcome in a run (LLD 11.6): the classifier and its status, each branch, and the decision as a sentence. */
+export type RouterOutcome = {
+  readonly classifier: { readonly taskId: string; readonly status: FoundryItemStatus };
+  readonly branches: readonly RouterBranch[];
+  readonly decision: string;
+};
+
+/** The run fields the router outcome reads: the tasks' statuses and the run's error code (the history's content-free summary). */
+export type RouterRun = {
+  readonly errorCode: string | null;
+  readonly tasks: readonly { readonly taskId: string; readonly status: FoundryItemStatus }[];
+};
+
+/** The decision sentences of Foundry's routing refusals, by the run's error code (Foundry LLD 4.3). */
+export const ROUTING_REFUSALS: Readonly<Record<string, string>> = {
+  NO_ROUTE_MATCHED: "No branch matched, and onNoRoute is FAIL: the run failed",
+  ROUTE_LIMIT_EXCEEDED: "More branches matched than maxBranches allows: the run failed"
+};
+
+/** A branch's outcome from its status: a branch that ran was chosen, a skipped one was not; nothing else is guessed. */
+function branchOutcome(status: FoundryItemStatus): BranchOutcome {
+  switch (status) {
+    case "RUNNING": case "WAITING": case "COMPLETED": case "FAILED": return "chosen";
+    case "SKIPPED": return "not chosen";
+    case "CANCELLED": return "cancelled";
+    case "PENDING": return "pending";
+  }
+}
+
+/**
+ * Projector: the router's outcome in a run (LLD 11.6), from the run's task statuses and the composition's view; null when the
+ * view is not a `ROUTER` or has no single classifier. A task the run does not list is pending. The decision names Foundry's
+ * routing refusal by the run's error code first, then the classifier's state, then the chosen branches.
+ */
+export function routerOutcome(view: FoundryCompositionView, run: RouterRun): RouterOutcome | null {
+  if (view.pattern !== "ROUTER") return null;
+  const reached = new Set(view.edges.map(edge => edge.to));
+  const roots = view.tasks.filter(task => !reached.has(task.id));
+  if (roots.length !== 1) return null;
+  const classifierId = roots[0]!.id;
+  const statusOf = (taskId: string): FoundryItemStatus => run.tasks.find(task => task.taskId === taskId)?.status ?? "PENDING";
+  const fallback = fallbackOf(view);
+  const branches: RouterBranch[] = view.tasks.filter(task => task.id !== classifierId).map(task => {
+    const status = statusOf(task.id);
+    return { taskId: task.id, condition: view.edges.find(edge => edge.to === task.id)?.when ?? null, fallback: task.id === fallback,
+      status, outcome: branchOutcome(status) };
+  });
+  const classifierStatus = statusOf(classifierId);
+  const chosen = branches.filter(branch => branch.outcome === "chosen");
+  let decision: string;
+  if (run.errorCode !== null && ROUTING_REFUSALS[run.errorCode] !== undefined) {
+    decision = ROUTING_REFUSALS[run.errorCode]!;
+  } else if (classifierStatus === "FAILED" || classifierStatus === "CANCELLED") {
+    decision = `The classifier ${classifierStatus === "FAILED" ? "failed" : "was cancelled"}: no branch was chosen`;
+  } else if (classifierStatus !== "COMPLETED") {
+    decision = "The classifier has not finished: no branch is chosen yet";
+  } else if (chosen.length === 1 && chosen[0]!.fallback) {
+    decision = `No branch matched; the fallback ${chosen[0]!.taskId} ran`;
+  } else if (chosen.length > 0) {
+    decision = `Chosen: ${chosen.map(branch => branch.taskId).join(", ")}`;
+  } else {
+    decision = "The classifier finished; no branch has started yet";
+  }
+  return { classifier: { taskId: classifierId, status: classifierStatus }, branches, decision };
 }
 
 /** How a run item is drawn; a pending item has no overlay. */

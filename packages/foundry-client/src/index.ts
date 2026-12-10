@@ -3,7 +3,7 @@
  * typed calls, built on the shared `@unfurl/http-transport`. It imports no React. The types mirror Foundry's own view records
  * (`ManagementViews`, `ConfiguratorViews`, `CheckpointHistoryProjector`). Wave 1 carries the read-only calls; wave 3 adds
  * agent editing (LLD 10.2): an agent's editable source, the dry-run validate route, create, start, and the model and tool
- * choices.
+ * choices. Wave 4 adds composition editing (LLD 11.2): discovery, a composition's editable source, validate, create and start.
  */
 import { HttpApiError, createHttpTransport, queryString, type AccessTokenProvider, type FetchLike, type HttpMethod } from "@unfurl/http-transport";
 
@@ -254,6 +254,43 @@ export type FoundryToolRegistryStatus = {
   readonly bindings: readonly { readonly name: string; readonly binding: string; readonly bindingType: string; readonly reference: string }[];
 };
 
+/** One discoverable composition version (`CompositionSummary`): deployment or created, with its pattern. */
+export type FoundryCompositionSummary = { readonly ref: string; readonly digest: string; readonly source: string; readonly pattern: string };
+
+/** Foundry's composition create request: the definition as JSON, kept as the author's map so fields without a panel survive. */
+export type FoundryCompositionRequest = { readonly definition: Readonly<Record<string, unknown>> };
+
+/** The composition dry run's answer (`CompositionValidationView`): `view` (`source: "draft"`) is present exactly when valid. */
+export type FoundryCompositionValidation = {
+  readonly valid: boolean;
+  readonly issues: readonly FoundryDraftIssue[];
+  readonly view: FoundryCompositionView | null;
+};
+
+/** A composition version's editable source (`CompositionSourceView`), in the create request's shape. */
+export type FoundryCompositionSource = FoundryCompositionRequest & { readonly compositionRef: string; readonly source: string; readonly digest: string };
+
+/** The answer of a composition create (`CompositionCreated`): `created` is false when an identical one already existed. */
+export type FoundryCreatedComposition = {
+  readonly compositionRef: string;
+  readonly tenantId: string;
+  readonly digest: string;
+  readonly source: string;
+  readonly pattern: string;
+  readonly created: boolean;
+};
+
+/**
+ * The fields of a started composition run's checkpoint the webapp reads. The checkpoint also carries the run's input and
+ * output; the Console reads the run from the history route instead, which never does.
+ */
+export type FoundryCompositionRunStart = {
+  readonly runId: string;
+  readonly status: FoundryRunStatus;
+  readonly errorCode: string | null;
+  readonly errorMessage: string | null;
+};
+
 /** The largest history page Foundry serves (`MAX_HISTORY_PAGE`). */
 export const MAX_HISTORY_PAGE = 500;
 
@@ -277,7 +314,12 @@ export const FOUNDRY_OPERATIONS = {
   createAgent: { method: "POST", path: "/management/agents", permission: "foundry.agent.create" },
   startAgent: { method: "POST", path: "/management/agents/start", permission: "foundry.agent.start" },
   providers: { method: "GET", path: "/management/providers", permission: "foundry.provider.read" },
-  tools: { method: "GET", path: "/management/tools", permission: "foundry.tool.read" }
+  tools: { method: "GET", path: "/management/tools", permission: "foundry.tool.read" },
+  listCompositions: { method: "GET", path: "/management/compositions", permission: "foundry.composition.discover" },
+  compositionSource: { method: "GET", path: "/management/compositions/{compositionRef}/definition", permission: "foundry.composition.create" },
+  validateComposition: { method: "POST", path: "/management/compositions/validate", permission: "foundry.composition.create" },
+  createComposition: { method: "POST", path: "/management/compositions", permission: "foundry.composition.create" },
+  startComposition: { method: "POST", path: "/compositions/start", permission: "foundry.composition.start" }
 } as const satisfies Readonly<Record<string, FoundryOperation>>;
 
 /** The name of one of the client's operations. */
@@ -292,7 +334,7 @@ export class FoundryApiError extends HttpApiError {
   readonly code: string | undefined;
   /** Foundry's own words for the refusal, when its envelope carried them. */
   readonly reason: string | undefined;
-  /** Every problem of a refused agent request, each at its JSON Pointer (LLD 10.2); empty when the envelope has none. */
+  /** Every problem of a refused agent or composition request, each at its JSON Pointer (LLD 10.2, 11.2); empty when none. */
   readonly issues: readonly FoundryDraftIssue[];
 
   /**
@@ -354,7 +396,7 @@ function isDraftIssue(value: unknown): value is FoundryDraftIssue {
   return typeof issue.code === "string" && typeof issue.path === "string" && typeof issue.message === "string";
 }
 
-/** The client's calls: wave 1's reads, and wave 3's agent editing. */
+/** The client's calls: wave 1's reads, wave 3's agent editing and wave 4's composition editing. */
 export type FoundryClient = {
   /** True when identity is in the contract (the client sends bearer tokens), false on a trusted network. */
   readonly identity: boolean;
@@ -377,6 +419,19 @@ export type FoundryClient = {
   readonly providers: () => Promise<readonly FoundryProviderStatus[]>;
   /** The deployment's tools for the caller's tenant, for the tool choices. */
   readonly tools: () => Promise<FoundryToolRegistryStatus>;
+  /** The tenant's compositions: the deployment's and, with the store, the tenant's created ones. */
+  readonly listCompositions: () => Promise<readonly FoundryCompositionSummary[]>;
+  /** A composition version's editable source; served only with the composition store. */
+  readonly compositionSource: (compositionRef: string) => Promise<FoundryCompositionSource>;
+  /** The dry run of {@link FoundryClient.createComposition}: every issue, or the draft's view. Stores nothing. */
+  readonly validateComposition: (request: FoundryCompositionRequest) => Promise<FoundryCompositionValidation>;
+  /** Stores a new composition version for the caller's tenant; a refusal's issues are on {@link FoundryApiError.issues}. */
+  readonly createComposition: (request: FoundryCompositionRequest) => Promise<FoundryCreatedComposition>;
+  /**
+   * Starts an exact composition version with its input. Without identity the caller is named in the body's `context`, as
+   * Foundry reads it on its runtime routes; with identity the token names it and no context is sent (LLD 11.2).
+   */
+  readonly startComposition: (compositionRef: string, input: Readonly<Record<string, unknown>>) => Promise<FoundryCompositionRunStart>;
 };
 
 /**
@@ -447,7 +502,17 @@ export function createFoundryClient(options: FoundryClientOptions): FoundryClien
       return call("startAgent", {}, "", { agentRef, input });
     },
     providers: async () => call("providers"),
-    tools: async () => call("tools")
+    tools: async () => call("tools"),
+    listCompositions: async () => call("listCompositions"),
+    compositionSource: async compositionRef => call("compositionSource", { compositionRef }),
+    validateComposition: async request => call("validateComposition", {}, "", request),
+    createComposition: async request => call("createComposition", {}, "", request),
+    startComposition: async (compositionRef, input) => {
+      if (!compositionRef.trim()) throw new Error("compositionRef is required");
+      // The runtime route reads a trusted caller from the body, never from headers (LLD 11.2).
+      return call("startComposition", {}, "", { compositionRef, input,
+        ...(identity ? {} : { context: { tenantId: options.tenantId, userId: options.userId } }) });
+    }
   };
 }
 
@@ -469,9 +534,25 @@ export function servesCompositionViews(profile: FoundryProfile): boolean {
   return profile.routes.includes("GET /management/compositions/*");
 }
 
+/**
+ * True when the profile serves composition discovery, `GET /management/compositions` (Foundry LLD 10.2, from its slice 4). A
+ * Foundry that serves composition views without it opens a composition by its exact reference only.
+ */
+export function servesCompositionListing(profile: FoundryProfile): boolean {
+  return profile.routes.includes("GET /management/compositions");
+}
+
 /** True when the profile serves agent authoring: create, validate and an agent's source (Foundry LLD 10.1, the store bound). */
 export function servesAgentAuthoring(profile: FoundryProfile): boolean {
   return profile.routes.includes("POST /management/agents");
+}
+
+/**
+ * True when the profile serves composition authoring: create, validate and a composition's source (Foundry LLD 10.2, the
+ * composition store bound).
+ */
+export function servesCompositionAuthoring(profile: FoundryProfile): boolean {
+  return profile.routes.includes("POST /management/compositions");
 }
 
 /** Splits an exact `id@version` reference; anything else is refused, as Foundry refuses it. */
