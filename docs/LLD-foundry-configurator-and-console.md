@@ -1,7 +1,7 @@
 # LLD: Foundry Configurator and Console webapp
 
-Status: **proposed design, for review**, except section 1.1 (`http-transport`), implemented in wave 0 on
-2026-12-08. The model, the management routes and the decisions are in unfurl-foundry
+Status: **proposed design, for review**, except section 1.1 (`http-transport`, wave 0, implemented 2026-12-08) and
+section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09). The model, the management routes and the decisions are in unfurl-foundry
 [HLD-agent-configurator-and-console](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) (called "the
 HLD" below); this document is how the webapp is built on them.
 
@@ -166,4 +166,191 @@ In waves, each gated on its Foundry slice, as
 | Wave | Status |
 |---|---|
 | 0 transport extraction | implemented 2026-12-08 (section 1.1) |
-| 1 to 7 | not started |
+| 1 read-only Configurator and Console | implemented 2026-12-09 (section 9) |
+| 2 to 7 | not started |
+
+## 9. Wave 1: the read-only Configurator and Console
+
+Built on Foundry Phase 10 slice 1. Everything here is read-only; editing, waits and live events arrive with the waves
+that need them.
+
+### 9.1 What wave 1 serves, and what it states as not yet served
+
+| Route (under the webapp's base path) | Screen | Foundry routes (permission) |
+|---|---|---|
+| `/configurator` | the tenant's agents; the compositions section; open a composition or a run by reference | `GET /management/agents` (`foundry.agent.discover`), `GET /management/profile` (`foundry.profile.read`) |
+| `/configurator/agents/:ref` | the phase graph; a single-phase agent opens its loop directly | `GET /management/agents/{ref}/view` (`foundry.agent.discover`) |
+| `/configurator/agents/:ref/phases/:phaseId` | one phase's loop | as above |
+| `/configurator/compositions/:ref` | the composition canvas | `GET /management/compositions/{ref}/view` (`foundry.composition.discover`) |
+| `/console/runs/agents/:runId` | the run on its phase graph and loop, with its timeline | `GET /management/agents/runs/{runId}` and `.../events` (`foundry.agent.read`), then the agent's view |
+| `/console/runs/compositions/:runId` | the run on its canvas, with its timeline | `GET /management/compositions/runs/{runId}/events` (`foundry.composition.read`), then the composition's view |
+
+- **No composition list yet.** Foundry serves `GET /management/compositions` from slice 4. Until then the compositions
+  section says exactly that, and offers opening a composition by its exact `id@version`. Nothing is listed from any
+  other source.
+- **Whether compositions are served at all** comes from `GET /management/profile`. The view routes are served only
+  when its `routes` include `GET /management/compositions/*` (Foundry LLD 7.1). If they don't, the section says that
+  this Foundry does not serve compositions (`composition.run` is not in its profile). If the profile cannot be read,
+  the section shows that failure (for example the `foundry.profile.read` permission), and opening by reference stays
+  available, so the view route's own answer decides.
+- **Not in wave 1:** models, budgets, cost, chat, waits, new compositions and editing. They are not in the
+  navigation, so nothing is shown as present when it is not.
+- **Composition runs are drawn from the history route only.** Its content-free summary is enough to draw the canvas,
+  and unlike `POST /compositions/query` it never carries the run's input.
+
+### 9.2 `foundry-client` (Adapter, no React)
+
+- **Built on `http-transport`:** `createFoundryClient({baseUrl, fetch?, getAccessToken?, tenantId, userId,
+  requestTimeoutMs?})`, with `serviceName: "Foundry API"` and a 60-second default timeout. It re-exports the
+  transport's `FetchLike` and `FetchResponseLike`, as `fabric-validation-client` does, so a caller passing a `fetch`
+  depends on the client only.
+- **Caller headers, both identity paths.** With `getAccessToken` (identity in the contract) the bearer token names the
+  caller, and no `X-Unfurl-Tenant` or `X-Unfurl-User` headers are sent. Without it (identity absent) both headers are
+  sent on every call, from the host's `tenantId` and `user.id`, because Foundry requires them on a trusted network
+  (`400 TENANT_REQUIRED`).
+- **The route table.** `FOUNDRY_OPERATIONS` lists each call's method, path template and permission, taken from
+  Foundry's OpenAPI (`x-dcp-permission`). A test checks every entry against a recorded copy of Foundry's served
+  `/openapi.json`, so the table cannot drift from the server.
+- **The error.** `FoundryApiError` extends `HttpApiError`. It adds `code`, from Foundry's envelope `{error, code}`, and
+  `permission`, the permission the refused route needs. Foundry's `403` says only "operation is not permitted"; the
+  client knows which permission that route needs, so the screen can name it.
+- **Wave 1 calls:**
+  - `profile()`;
+  - `listAgents()`;
+  - `agentView(ref)`;
+  - `compositionView(ref)`;
+  - `agentRun(runId)`;
+  - `agentHistory(runId, page)`;
+  - `compositionHistory(runId, page)`.
+
+  `page` is `{limit, after?}`. A reference or run id is URL-encoded into the path.
+- **Types** mirror Foundry's view records (`ManagementViews`, `ConfiguratorViews`, `CheckpointHistoryProjector`).
+  Instants come back as epoch seconds (a number, possibly fractional), so `FoundryInstant` is `number | string`, and
+  `instantToDate` reads both forms.
+- **Status vocabularies.**
+  - Agent runs: `PENDING`, `RUNNING`, `WAITING`, `COMPLETED`, `FAILED` and `CANCELLED`.
+  - Composition runs: the same.
+  - Tasks: the same, plus `SKIPPED`.
+  - `isTerminalRunStatus` is true for `COMPLETED`, `FAILED` and `CANCELLED`.
+
+### 9.3 `graph-layout`: flow layouts (Strategy)
+
+- **Common shapes.** `FlowNode {id, label, kind, detail?}` and `FlowEdge {id, from, to, kind, label?}`. The positioned
+  picture `PositionedFlow {nodes (x, y, width, height), edges, width, height}` is pure data with stable positions.
+- **`loopLayout(shapeVersion, loop)`** looks up a fixed position table per known version (a Strategy per version).
+  - **Version 1:** the ten stages run top to bottom in loop order. `safe-failure` sits beside `budget`, off the main
+    line, because it is reached only by `budget-stop` or a failure. Each back edge is drawn from its `from` stage to
+    its `to` stage, labelled with its limit, for example `maxToolIterations 3`.
+  - **Unknown version:** the answer is `{kind: "UNKNOWN_SHAPE", version}`, never a guessed drawing.
+- **`patternLayout(pattern, graph)`.**
+  - `GRAPH`: longest-path layering over the `FLOW` edges, one row per layer, in definition order within a row.
+  - `SINGLE`: one node.
+  - Both end with an output-gate node (kind `GATE`) and a response node (kind `RESPONSE`). Every task without an
+    outgoing edge leads to the output gate. Those two nodes are drawing elements, not data.
+  - **Their ids never restrict Foundry's.** Any task id Foundry accepts is drawn, including `output-gate` and
+    `response`. The drawing's own nodes and edges take ids no node or edge of the graph uses: the preferred id
+    (`output-gate`, `response`, `to-gate:<task>`, `gate-to-response`), or else the first free `<preferred>#<n>`
+    counting from 2. A drawing element is found by its kind, never by its id.
+  - `ROUTER`, `SUPERVISOR` and `HANDOFF` answer `{kind: "UNSUPPORTED_PATTERN", pattern}` until their waves (5 and 6;
+    `ROUTER` with 4). Foundry answers only `GRAPH` before its slice 4.
+  - A cycle in `GRAPH` edges, which Foundry's validation refuses, answers `{kind: "INVALID_GRAPH"}` and is never
+    drawn.
+- **The phase graph** reuses the `GRAPH` layering over phases, with dependencies and conditional edges as its edges.
+
+### 9.4 `foundry-webapp`
+
+- **Lifecycle.** `bootstrap`, `mount` and `unmount` work as Studio's do, with a boundary that keeps the shell alive.
+  The webapp's router uses a `basename`, so the same routes work under the host's route prefix and at `/` when
+  standalone.
+- **Hosted mount.**
+  - Foundry's base URL is `props.api.componentBaseUrl`, the tenant is `props.tenantId` and the user is
+    `props.user.id`.
+  - The identity path follows the host: when the host's `localDevelopment` mount flag says it has no authenticated
+    identity (`HostRuntime.authentication: "local-development"`, set by the deployment), `getAccessToken` is not used.
+    Otherwise `props.auth.getAccessToken` is used.
+- **Standalone mount.**
+  - `startStandalone(window.unfurlFoundry)` reads HLD-D 9.2's `StandaloneAppConfig`: `{mode: "standalone",
+    componentBaseUrl, authMode, themeId, tenantId, userId, getAccessToken?}`. The deployment serves it beside Foundry
+    and supplies it, as it supplies `window.unfurlHost` to the host shell.
+  - `authMode: "oidc"` (identity in the contract) requires `getAccessToken`; without it the webapp refuses to start
+    with that reason, never falling back to no identity.
+  - `authMode: "none"` (identity not in the contract) sends no token and shows the banner.
+  - The development-only `authMode: "dev"` is not offered: a mode outside the contract's two is refused.
+  - **The page's base path is the deployment's, fixed when the page is built** (Vite's `base`: `/` by default, or
+    `vite build --base /<prefix>/` for a page served under a prefix). Everything the page loads is resolved from that
+    base, never from the current route, so a deep link or a refresh at any route works:
+    - the configuration is `<base>foundry-config.js` (`%BASE_URL%foundry-config.js` in `index.html`), which the
+      deployment serves there;
+    - the built assets are `<base>assets/…`;
+    - the router's `basename` is the same base (`import.meta.env.BASE_URL`, passed by the page's entry to
+      `startStandalone`), so routes and the files they need cannot disagree. The configuration carries no base path.
+  - The production page is built into `build/standalone` (`npm run build -w @unfurl/foundry-webapp`), apart from the
+    compiled modules in `dist`.
+- **Identity banner.** Without identity a persistent banner says: "This Foundry is unauthenticated: it trusts the
+  network, and requests name the tenant and user in headers." A `401` or `403` names the permission the route needs.
+- **`FlowPicture`** (React, SVG) draws a `PositionedFlow`:
+  - every node is a labelled box with its detail as visible text;
+  - every edge is a path with its label;
+  - an unavailable stage is greyed, with its reason as visible text;
+  - an optional overlay gives each node a status (`running`, `waiting`, `completed`, `failed` or `skipped`), drawn as a
+    class and a visible status word.
+
+  The unknown loop shape draws the HLD's sentence ("This Foundry uses a loop shape this UI does not know (version
+  N)") above the stage list as a table. An unsupported pattern does the same with its tasks.
+- **Runs drawn from checkpoints.**
+  - **Agent runs:** each phase node gets the status of the run's `PhaseView`. A tool wait names its tool and approval
+    id. The loop of a selected phase shows the phase's status, the run-wide counters (checkpoints, calls by kind and
+    by outcome) and its timeline.
+  - **Composition runs:** each task node gets its task's status.
+  - **The note.** The history's `source: CHECKPOINT` is drawn with the visible note "Per-event detail is not kept in
+    this assembly: this run is drawn from its checkpoints." The active stage within a phase is not known from
+    checkpoints and is not drawn; it comes with events (wave 2).
+  - **Refresh.** While the run is not terminal, the run and its history are refreshed with backoff (1, 2, 4 and 8
+    seconds, then every 15 seconds). Refreshing stops at a terminal status or on unmount.
+  - **The timeline** is read in pages of 200 until `nextCursor` is `null`.
+- **Manifest.** `foundryWebappManifest`: component `foundry`, route prefix `/components/foundry`, navigation
+  Operate / Foundry, and permissions `[foundry.agent.discover]`, the permission of its first screen.
+  - The permission is checked against the recorded OpenAPI, so it is never invented (HLD-D 8A).
+  - The webapp exports the manifest alone as `@unfurl/foundry-webapp/manifest`, so the host reads it eagerly without
+    loading React or the screens; the lifecycle (with the webapp's own `foundry-` prefixed stylesheet) is loaded
+    lazily when the route is mounted.
+  - The host shell registers the manifest with the `bundled:foundry` loader. Its local development runtime registers
+    it beside Studio and grants the manifest's permission to the local user; a deployment's `window.unfurlHost`
+    registers it the same way.
+  - The host's component base URL for `foundry` is `/foundry` in development. Vite proxies that to
+    `UNFURL_FOUNDRY_URL`, default `http://127.0.0.1:7979`, removing the prefix. The standalone page's dev and preview
+    servers do the same, and its `foundry-config.js` is the deployment's (never bundled).
+
+### 9.5 Tests (wave 1)
+
+- **Client:**
+  - each call's method, path, headers and decoded answer, against fixtures recorded from a real Foundry;
+  - both identity paths' headers;
+  - `FoundryApiError` with code and permission;
+  - every `FOUNDRY_OPERATIONS` entry and the manifest permission found in the recorded `/openapi.json`.
+- **Layouts:** stable positions for loop shape version 1, `GRAPH` (layers, rows, output gate) and `SINGLE`;
+  `UNKNOWN_SHAPE`, `UNSUPPORTED_PATTERN` and `INVALID_GRAPH`.
+- **Webapp:**
+  - hosted mount and unmount, standalone mount, and the standalone refusal for `oidc` without a token source;
+  - the boundary contains a render failure;
+  - the banner shows only without identity, and a `403` names the permission;
+  - an unknown shape version shows the sentence and the table;
+  - an agent run and a composition run are drawn from checkpoint history with the note, and polling stops at a
+    terminal status;
+  - the compositions section shows Foundry's slice-4 reason, and the not-served reason.
+- **Real Foundry:**
+  - the fixtures are recorded from Foundry built from slice 1, in both identity paths (the secured profile with signed
+    tokens, and the runtime profile without identity). The webapp's screen tests replay them by method and path; a
+    request nothing recorded answers fails the test. Variants a test needs (a run still running, an unknown shape
+    version, a profile without compositions) are derived from a recorded answer and say so.
+  - `scripts/verify-foundry-webapp.mjs` (`npm run test:browser:foundry`) then runs the webapp in Chromium against two
+    real Foundry servers, one with identity in its contract and one without, through the dev servers' `/foundry`
+    proxies. It starts an agent run and a composition run on each through Foundry's own routes, and checks, hosted
+    (host shell) and standalone, on both identity paths: the Configurator's agents, a loop and the canvas; both runs
+    drawn from checkpoints with the note until terminal; a deep link opened and refreshed; every request's credentials
+    (bearer token, or tenant and user headers and the banner); the hosted unmount; and the standalone refusal of `oidc`
+    without a token source. The standalone page is the production build, served by `vite preview`: once at `/`, and
+    once built for a prefix (`/ops/foundry/`). The configuration is answered only at the base's
+    `foundry-config.js`, so a page that asked anywhere else would refuse to start. Its
+    settings are all required: `UNFURL_FOUNDRY_SECURED_URL`, `UNFURL_FOUNDRY_SECURED_TOKEN`, `UNFURL_FOUNDRY_OPEN_URL`,
+    `UNFURL_FOUNDRY_TENANT`, `UNFURL_FOUNDRY_AGENT` and `UNFURL_FOUNDRY_COMPOSITION`.

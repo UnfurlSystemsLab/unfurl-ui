@@ -1,0 +1,60 @@
+/* Foundry Configurator and Console styles (LLD-foundry-configurator-and-console 9.4). Every class is prefixed foundry-, so the
+   webapp's styles never reach the host shell or another webapp. Colours come from the host's theme variables when hosted,
+   with readable defaults when standalone. */
+.foundry-app {
+  --foundry-fg: var(--foreground, #171717);
+  --foundry-bg: var(--background, #f6f7f9);
+  --foundry-accent: var(--primary, #2563eb);
+  --foundry-muted: #6b7280;
+  --foundry-border: #d1d5db;
+  --foundry-surface: #ffffff;
+  color: var(--foundry-fg);
+  background: var(--foundry-bg);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  padding: 16px 24px;
+  min-height: 100%;
+}
+.foundry-page { display: flex; flex-direction: column; gap: 16px; }
+.foundry-header h1 { margin: 4px 0; font-size: 1.4rem; }
+.foundry-header p { margin: 0; color: var(--foundry-muted); }
+.foundry-panel { background: var(--foundry-surface); border: 1px solid var(--foundry-border); border-radius: 8px; padding: 12px 16px; overflow-x: auto; }
+.foundry-panel h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.foundry-meta { color: var(--foundry-muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+.foundry-banner { background: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; padding: 8px 12px; margin: 0 0 12px; }
+.foundry-error { color: #b91c1c; }
+.foundry-note { background: #eff6ff; border: 1px solid #93c5fd; border-radius: 6px; padding: 8px 12px; margin: 0; }
+.foundry-table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 0.9rem; }
+.foundry-table caption { text-align: left; font-weight: 600; padding: 4px 0; }
+.foundry-table th, .foundry-table td { border-bottom: 1px solid var(--foundry-border); padding: 4px 8px; text-align: left; vertical-align: top; }
+.foundry-list { padding-left: 18px; }
+.foundry-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+.foundry-form label { display: flex; flex-direction: column; gap: 2px; font-size: 0.9rem; }
+.foundry-link { background: none; border: none; padding: 0; color: var(--foundry-accent); cursor: pointer; text-decoration: underline; font: inherit; }
+.foundry-link-active { font-weight: 700; }
+
+/* The flow picture. */
+.foundry-flow { display: block; max-width: 100%; height: auto; }
+.foundry-node rect { fill: var(--foundry-surface); stroke: #94a3b8; stroke-width: 1.5; }
+.foundry-node[role="button"] { cursor: pointer; }
+.foundry-node[role="button"]:focus rect { stroke: var(--foundry-accent); stroke-width: 3; }
+.foundry-node-label { font-size: 13px; font-weight: 600; fill: var(--foundry-fg); }
+.foundry-node-detail { font-size: 11px; fill: #475569; }
+.foundry-node-reason { font-size: 11px; fill: #92400e; }
+.foundry-node-status { font-size: 11px; font-weight: 600; fill: #334155; }
+.foundry-node-gate rect, .foundry-node-response rect { fill: #f1f5f9; stroke-dasharray: 4 3; }
+.foundry-node-unconfigured rect { stroke-dasharray: 3 3; }
+.foundry-node-unavailable rect { fill: #f3f4f6; stroke: #d1d5db; }
+.foundry-node-unavailable .foundry-node-label { fill: #6b7280; }
+.foundry-node-selected rect { stroke: var(--foundry-accent); stroke-width: 3; }
+.foundry-status-running rect { fill: #dbeafe; stroke: #2563eb; }
+.foundry-status-waiting rect { fill: #fef9c3; stroke: #ca8a04; }
+.foundry-status-completed rect { fill: #dcfce7; stroke: #16a34a; }
+.foundry-status-failed rect, .foundry-status-cancelled rect { fill: #fee2e2; stroke: #dc2626; }
+.foundry-status-skipped rect { fill: #f3f4f6; stroke: #9ca3af; }
+.foundry-edge line, .foundry-edge path { stroke: #64748b; stroke-width: 1.5; fill: none; }
+.foundry-edge-back path { stroke: #7c3aed; stroke-dasharray: 6 4; }
+.foundry-edge-conditional line { stroke-dasharray: 5 3; }
+.foundry-edge-label { font-size: 11px; fill: #475569; }
+.foundry-arrow-head { fill: #64748b; }
+.foundry-run-status { font-weight: 600; }
+.foundry-phase-status { font-weight: 600; margin: 0 0 8px; }

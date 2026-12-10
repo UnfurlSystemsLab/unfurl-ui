@@ -80,6 +80,7 @@ unfurl-ui/
   apps/
     host-shell/
     fabric-studio-webapp/
+    foundry-webapp/
 
   packages/
     ui-contracts/
@@ -88,6 +89,7 @@ unfurl-ui/
     visual-manifest/
     fabric-scene-model/
     http-transport/
+    foundry-client/
     fabric-validation-client/
     theme-engine/
     three-renderer/
@@ -101,6 +103,7 @@ unfurl-ui/
 |---|---|
 | `host-shell` | single-spa host shell frame: routing, navigation, auth/tenant context, import maps, theme mediation, event bus, and mounted app lifecycle. |
 | `fabric-studio-webapp` | Unfurl Studio: visual governed composition surface for catalog entries, contracts, substrate profiles, validation intents, and advisor interaction. |
+| `foundry-webapp` | Foundry's Configurator and Console ([LLD](docs/LLD-foundry-configurator-and-console.md)): agents, their phase graphs and loops, compositions on a canvas, and runs drawn from checkpoints. Mounted by the host shell or served standalone beside Foundry. Read-only in wave 1. |
 
 ## Packages
 
@@ -112,10 +115,11 @@ unfurl-ui/
 | `visual-manifest` | `unfurl-visual.yaml` projection types and visual integrity records. |
 | `fabric-scene-model` | Studio scene graph, draft session, view state, and composition state types. |
 | `http-transport` | The one HTTP transport the typed clients share: fetch port, per-request bearer token from the host, request timeout, JSON requests and the typed `HttpApiError` (no React). |
+| `foundry-client` | The typed Foundry client: management, view and history routes, each with the permission Foundry enforces, and `FoundryApiError` (built on `http-transport`, no React). |
 | `fabric-validation-client` | Studio-to-Fabric intent and validation API contracts, and its HTTP client built on `http-transport`. |
 | `theme-engine` | Theme manifests, token resolution, component-adaptive policy, and Fabric Studio visual tokens. |
 | `three-renderer` | Renderer-facing contracts for generated shapes, GLB assets, ports, pipes, and substrate base plate. |
-| `graph-layout` | 2D graph and layout helpers for accessibility and large-catalog workflows. |
+| `graph-layout` | 2D graph and layout helpers for accessibility and large-catalog workflows, and the Foundry flow layouts (loop shape version 1, `GRAPH` and `SINGLE` patterns). |
 | `design-system` | Shared UI primitives and design-token names. |
 
 ## Boundary Rules
@@ -455,3 +459,39 @@ references on the execution worker; older deployments need a fresh observed appl
 See [functional-testing setup](../unfurl-deployment/docs/LLD-deployment-lifecycle.md#d-ft-operator-setup-and-user-sequence).
 
 In Manage environments, enter the runtime input option (for example `foundryDeploymentRootPath`), then select **Runtime configuration folder**. Studio automatically packages the folder contents and uploads them through Fabric; save the environment to retain the returned input reference. Select only non-secret configuration. Existing ZIP upload remains available.
+
+## Foundry Configurator and Console
+
+The `foundry-webapp` reads a running Foundry ([LLD §9](docs/LLD-foundry-configurator-and-console.md#9-wave-1-the-read-only-configurator-and-console)).
+In development both dev servers proxy `/foundry` to the Foundry named by `UNFURL_FOUNDRY_URL` (default
+`http://127.0.0.1:7979`), removing the prefix.
+
+Hosted, in the host shell's local development runtime (no authenticated identity, so requests name the tenant and user
+in headers, as a Foundry without identity in its contract expects):
+
+```powershell
+$env:UNFURL_FOUNDRY_URL = 'http://127.0.0.1:7979'
+$env:VITE_STUDIO_TENANT_ID = '<tenant>'
+npm run dev:studio
+# then open http://127.0.0.1:5173/components/foundry
+```
+
+Standalone, the page reads `window.unfurlFoundry` (`FoundryStandaloneConfig`) from the `foundry-config.js` the deployment
+serves at the page's base path. `authMode` follows the signed contract: `oidc` with a `getAccessToken` when identity is in
+it, `none` when it is not; anything else, or `oidc` without a token source, is refused. The base path is fixed when the
+page is built (`/` by default); the configuration, the assets and the routes all resolve from it, so deep links and
+refreshes work. The production page is written to `apps/foundry-webapp/build/standalone`:
+
+```powershell
+npm run dev -w @unfurl/foundry-webapp
+npm run build -w @unfurl/foundry-webapp                      # served at /
+npx -w @unfurl/foundry-webapp vite build --base /ops/foundry/   # served under a prefix
+```
+
+The browser gate exercises both mounts and both identity paths against two real Foundry servers; its settings are
+listed in the header of `scripts/verify-foundry-webapp.mjs`:
+
+```powershell
+npm run typecheck
+npm run test:browser:foundry
+```

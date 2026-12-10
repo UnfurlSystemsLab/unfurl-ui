@@ -1,6 +1,7 @@
 # Foundry Configurator and Console webapp build plan
 
-Status: wave 0 (transport extraction) implemented 2026-12-08; waves 1 to 7 proposed. The model and routes are unfurl-foundry's
+Status: wave 0 (transport extraction) implemented 2026-12-08; wave 1 (read-only Configurator and Console) implemented
+2026-12-09, as LLD section 9 details; waves 2 to 7 proposed. The model and routes are unfurl-foundry's
 [HLD](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) and
 [LLD](../../unfurl-foundry/docs/LLD-agent-configurator-and-console.md); the webapp's design is
 [LLD-foundry-configurator-and-console](LLD-foundry-configurator-and-console.md). Each wave updates that LLD in the same

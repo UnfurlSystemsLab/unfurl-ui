@@ -26,3 +26,21 @@ it("rejects an unapproved module before import", async () => {
   const registered = createHostRegistry(local.registry).apps[0]!;
   await assert.rejects(loadWebapp({ ...registered, bundleUrl: "https://untrusted.invalid/module.js" }, []), /Unapproved/);
 });
+
+/** Regression (LLD-foundry-configurator-and-console 9.4): the local host registers Foundry's webapp beside Studio. */
+it("registers Foundry's Configurator and Console with its bundled loader, base URL and permission", () => {
+  const local = localHostRuntime("tenant-a");
+  const registry = createHostRegistry({ ...local.registry, userPermissions: local.context.user.permissions });
+  const foundry = registry.apps.find(app => app.componentId === "foundry");
+  assert.equal(foundry?.bundleUrl, "bundled:foundry");
+  assert.equal(foundry?.routePrefix, "/components/foundry");
+  assert.equal(local.context.api.componentBaseUrls?.foundry, "/foundry");
+  assert.ok(local.context.user.permissions.includes("foundry.agent.discover"));
+  const html = renderToString(<MemoryRouter initialEntries={["/components/foundry/configurator"]}><AppShell runtime={local} /></MemoryRouter>);
+  assert.match(html, /href="\/components\/foundry"/);
+  assert.doesNotMatch(html, /Access denied|No enabled compatible component/);
+  const reader = { ...local, context: { ...local.context, user: { id: "reader", roles: [], permissions: ["studio.view"] } } };
+  const denied = renderToString(<MemoryRouter initialEntries={["/components/foundry/configurator"]}><AppShell runtime={reader} /></MemoryRouter>);
+  assert.match(denied, /Access denied/);
+  assert.doesNotMatch(denied, /href="\/components\/foundry"/);
+});
