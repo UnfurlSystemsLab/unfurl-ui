@@ -1,15 +1,25 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { parseExactRef, servesAgentAuthoring, servesCompositionViews } from "@unfurl/foundry-client";
+import {
+  servesAgentAuthoring,
+  parseExactRef,
+  servesCompositionAuthoring,
+  servesCompositionListing,
+  servesCompositionViews,
+  type FoundryCompositionSummary,
+  type FoundryProfile
+} from "@unfurl/foundry-client";
+import { OFFERED_PATTERNS } from "../compositionDraft.js";
 import { useFoundrySession } from "../FoundryContext.js";
-import { useLoad } from "../hooks.js";
+import { useLoad, type Loaded } from "../hooks.js";
 import { FailureNotice } from "../parts.js";
-import { NEW_AGENT_PATH, agentPath, compositionPath, runPath } from "../paths.js";
+import { NEW_AGENT_PATH, agentPath, compositionPath, newCompositionPath, runPath } from "../paths.js";
 import { READ_ONLY_REASON } from "./AgentEditorScreen.js";
+import { COMPOSITION_READ_ONLY_REASON } from "./CompositionEditorScreen.js";
 
 /**
- * The Configurator's first screen (LLD 9.1): the tenant's agents from Foundry, the compositions section (opened by
- * exact reference until Foundry lists them, slice 4), and opening a run by id. Nothing is listed from any other source.
+ * The Configurator's first screen (LLD 9.1 and 11.1): the tenant's agents and compositions as Foundry lists them, the new
+ * agent and new composition links where authoring is served, and opening a run by id. Nothing is listed from any other source.
  */
 export function ConfiguratorHome() {
   const { client, tenantId } = useFoundrySession();
@@ -45,20 +55,60 @@ export function ConfiguratorHome() {
           </table>
         ))}
       </section>
-      <section className="foundry-panel" aria-label="Compositions">
-        <h2>Compositions</h2>
-        {profile.state === "loading" && <p>Reading this Foundry's profile…</p>}
-        {profile.state === "failed" && <>
-          <FailureNotice error={profile.error} action="Whether this Foundry serves compositions could not be read" />
-          <OpenByReference />
-        </>}
-        {profile.state === "loaded" && (servesCompositionViews(profile.value) ? <>
-          <p>Foundry lists compositions once it serves GET /management/compositions (its Phase 10 slice 4). Until then, open one by its exact id@version.</p>
-          <OpenByReference />
-        </> : <p>This Foundry does not serve compositions: composition.run is not in its profile.</p>)}
-      </section>
+      <CompositionsSection profile={profile} />
       <OpenRun />
     </div>
+  );
+}
+
+/**
+ * The compositions section (LLD 11.1): the tenant's compositions as Foundry lists them, with their source and pattern, and
+ * "New composition" of each offered pattern when composition authoring is served (its read-only reason when not). A Foundry
+ * whose profile has no composition route says so. A Foundry that serves composition views but not their listing (before its
+ * slice 4), or whose profile cannot be read, offers opening a composition by its exact reference.
+ */
+function CompositionsSection({ profile }: { readonly profile: Loaded<FoundryProfile> }) {
+  const { client, tenantId } = useFoundrySession();
+  const views = profile.state !== "loaded" || servesCompositionViews(profile.value);
+  return (
+    <section className="foundry-panel" aria-label="Compositions">
+      <h2>Compositions</h2>
+      {profile.state === "loading" && <p>Reading this Foundry's profile…</p>}
+      {profile.state === "failed" && <FailureNotice error={profile.error} action="Whether this Foundry serves compositions could not be read" />}
+      {profile.state === "loaded" && !views && <p>This Foundry does not serve compositions: composition.run is not in its profile.</p>}
+      {profile.state === "loaded" && views && (servesCompositionAuthoring(profile.value)
+        ? <p className="foundry-actions">{OFFERED_PATTERNS.map(pattern => <Link key={pattern} to={newCompositionPath(pattern)}>New {pattern} composition</Link>)}</p>
+        : <p className="foundry-note" role="note">{COMPOSITION_READ_ONLY_REASON}</p>)}
+      {profile.state === "loaded" && views && (servesCompositionListing(profile.value)
+        ? <CompositionList load={() => client.listCompositions()} tenantId={tenantId} />
+        : <>
+          <p>Foundry lists compositions once it serves GET /management/compositions (its Phase 10 slice 4). Until then, open one by its exact id@version.</p>
+          <OpenByReference />
+        </>)}
+      {profile.state === "failed" && <OpenByReference />}
+    </section>
+  );
+}
+
+/** The tenant's compositions, listed by Foundry (`GET /management/compositions`), each linking to its canvas. */
+function CompositionList({ load, tenantId }: { readonly load: () => Promise<readonly FoundryCompositionSummary[]>; readonly tenantId: string }) {
+  const compositions = useLoad(`compositions:${tenantId}`, load);
+  if (compositions.state === "loading") return <p>Loading compositions…</p>;
+  if (compositions.state === "failed") return <FailureNotice error={compositions.error} action="Compositions could not be listed" />;
+  if (compositions.value.length === 0) return <p>This tenant has no compositions.</p>;
+  return (
+    <table className="foundry-table">
+      <thead><tr><th scope="col">Composition</th><th scope="col">Source</th><th scope="col">Pattern</th></tr></thead>
+      <tbody>
+        {compositions.value.map(composition => (
+          <tr key={composition.ref}>
+            <th scope="row"><Link to={compositionPath(composition.ref)}>{composition.ref}</Link></th>
+            <td>{composition.source}</td>
+            <td>{composition.pattern}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

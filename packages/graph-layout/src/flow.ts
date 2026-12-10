@@ -158,18 +158,23 @@ export function layeredLayout(nodes: readonly FlowNode[], edges: readonly FlowEd
 
 /**
  * Pattern layout (Strategy per composition pattern). `GRAPH` is the layered layout of the tasks; `SINGLE` is its one
- * task. Both end at the output gate (kind `GATE`) and the response node (kind `RESPONSE`): every task without an outgoing
- * edge leads into the gate. The drawing's own nodes and edges take ids the graph does not use ({@link freshId}), so every
- * task id the server accepts is drawn; callers find them by kind. `ROUTER`, `SUPERVISOR` and `HANDOFF` answer
- * {@link UnsupportedPattern} until the waves that draw them.
+ * task; `ROUTER` (LLD 11.5) is its classifier on the first row and its branches on the second, once its shape is checked
+ * ({@link routerShapeProblem}). All end at the output gate (kind `GATE`) and the response node (kind `RESPONSE`): every
+ * task without an outgoing edge leads into the gate. The drawing's own nodes and edges take ids the graph does not use
+ * ({@link freshId}), so every task id the server accepts is drawn; callers find them by kind. `SUPERVISOR` and `HANDOFF`
+ * answer {@link UnsupportedPattern} until the waves that draw them.
  *
  * @param pattern the view's `pattern`
  * @param graph   the tasks (kind `TASK`) and their edges, in definition order
  */
 export function patternLayout(pattern: string, graph: { readonly nodes: readonly FlowNode[]; readonly edges: readonly FlowEdge[] }): GraphLayoutResult {
-  if (pattern !== "GRAPH" && pattern !== "SINGLE") return { kind: "UNSUPPORTED_PATTERN", pattern };
+  if (pattern !== "GRAPH" && pattern !== "SINGLE" && pattern !== "ROUTER") return { kind: "UNSUPPORTED_PATTERN", pattern };
   if (pattern === "SINGLE" && (graph.nodes.length !== 1 || graph.edges.length !== 0)) {
     return { kind: "INVALID_GRAPH", reason: "a SINGLE composition has exactly one task and no edges" };
+  }
+  if (pattern === "ROUTER") {
+    const problem = routerShapeProblem(graph);
+    if (problem !== null) return { kind: "INVALID_GRAPH", reason: problem };
   }
   const nodeIds = new Set(graph.nodes.map(node => node.id));
   const gateId = freshId("output-gate", nodeIds);
@@ -183,6 +188,30 @@ export function patternLayout(pattern: string, graph: { readonly nodes: readonly
   ];
   return layeredLayout([...graph.nodes, { id: gateId, label: "Output gate", kind: "GATE" },
     { id: responseId, label: "Response", kind: "RESPONSE" }], [...graph.edges, ...ending]);
+}
+
+/**
+ * Shape check of a `ROUTER` (LLD 11.5): exactly one node without an incoming edge (the classifier), and every other node
+ * with exactly one incoming edge, from the classifier. Answers why the graph is not a router, or null when it is; the
+ * layered layout then puts the classifier on the first row and the branches, in definition order, on the second.
+ */
+export function routerShapeProblem(graph: { readonly nodes: readonly FlowNode[]; readonly edges: readonly FlowEdge[] }): string | null {
+  const incoming = new Map(graph.nodes.map(node => [node.id, [] as string[]]));
+  for (const edge of graph.edges) {
+    const into = incoming.get(edge.to);
+    if (!into || !incoming.has(edge.from)) return `edge ${edge.id} names a node that does not exist`;
+    into.push(edge.from);
+  }
+  const roots = graph.nodes.filter(node => incoming.get(node.id)!.length === 0);
+  if (roots.length !== 1) return `a router has exactly one classifier, the only task without an incoming edge; found ${roots.length}`;
+  const classifier = roots[0]!.id;
+  for (const node of graph.nodes) {
+    if (node.id === classifier) continue;
+    const from = incoming.get(node.id)!;
+    if (from.length !== 1) return `branch ${node.id} has ${from.length} incoming edges; a router branch has exactly one`;
+    if (from[0] !== classifier) return `branch ${node.id} is reached from ${from[0]}; a router branch is reached from the classifier ${classifier}`;
+  }
+  return null;
 }
 
 /**

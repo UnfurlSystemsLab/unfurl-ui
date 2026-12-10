@@ -1,8 +1,8 @@
 # LLD: Foundry Configurator and Console webapp
 
 Status: **proposed design, for review**, except section 1.1 (`http-transport`, wave 0, implemented 2026-12-08) and
-section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09) and section 10 (wave 3, agent
-editing, implemented 2026-12-09). The model, the management routes and the decisions are in unfurl-foundry
+section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09), section 10 (wave 3, agent
+editing, implemented 2026-12-09) and section 11 (wave 4, composition editing, implemented 2026-12-10). The model, the management routes and the decisions are in unfurl-foundry
 [HLD-agent-configurator-and-console](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) (called "the
 HLD" below); this document is how the webapp is built on them.
 
@@ -170,7 +170,8 @@ In waves, each gated on its Foundry slice, as
 | 1 read-only Configurator and Console | implemented 2026-12-09 (section 9) |
 | 2 durable views | not started |
 | 3 agent editing | implemented 2026-12-09 (section 10) |
-| 4 to 7 | not started |
+| 4 composition editing | implemented 2026-12-10 (section 11) |
+| 5 to 7 | not started |
 
 ## 9. Wave 1: the read-only Configurator and Console
 
@@ -254,8 +255,8 @@ that need them.
     `response`. The drawing's own nodes and edges take ids no node or edge of the graph uses: the preferred id
     (`output-gate`, `response`, `to-gate:<task>`, `gate-to-response`), or else the first free `<preferred>#<n>`
     counting from 2. A drawing element is found by its kind, never by its id.
-  - `ROUTER`, `SUPERVISOR` and `HANDOFF` answer `{kind: "UNSUPPORTED_PATTERN", pattern}` until their waves (5 and 6;
-    `ROUTER` with 4). Foundry answers only `GRAPH` before its slice 4.
+  - `SUPERVISOR` and `HANDOFF` answer `{kind: "UNSUPPORTED_PATTERN", pattern}` until their waves (5 and 6). `ROUTER`
+    is drawn from wave 4 (11.5). Foundry answers only `GRAPH` before its slice 4.
   - A cycle in `GRAPH` edges, which Foundry's validation refuses, answers `{kind: "INVALID_GRAPH"}` and is never
     drawn.
 - **The phase graph** reuses the `GRAPH` layering over phases, with dependencies and conditional edges as its edges.
@@ -540,3 +541,201 @@ rules of its own.
   - saves under another version and runs it, and waits for the run to complete in the Console.
   A third Foundry, without the store (`UNFURL_FOUNDRY_READONLY_URL`, open), shows the read-only reason on the
   Configurator, on an agent and on `/configurator/agents/new`, with no editor.
+
+## 11. Wave 4: composition editing
+
+Built on Foundry Phase 10 slice 4 (Foundry
+[LLD-agent-configurator-and-console 4 and 10.2](../../unfurl-foundry/docs/LLD-agent-configurator-and-console.md)). The
+Configurator lists the tenant's compositions, edits one as a draft of Foundry's create request `{definition}`, saves it
+as a new version and runs it; the Console shows what the router decided. As in wave 3, every rule is Foundry's: the
+draft goes to the dry-run validate route and the webapp shows the answer.
+
+### 11.1 What wave 4 serves
+
+| Route (under the webapp's base path) | Screen | Foundry routes (permission) |
+|---|---|---|
+| `/configurator` | the compositions section lists the tenant's compositions with their source and pattern | `GET /management/compositions` (`foundry.composition.discover`) |
+| `/configurator/compositions/new?pattern=` | a new composition's draft, `GRAPH`, `SINGLE` or `ROUTER` | `POST /management/compositions/validate`, `POST /management/compositions` (`foundry.composition.create`); `GET /management/agents` for the task agents |
+| `/configurator/compositions/:ref/edit` | a draft derived from an existing composition version | as above, plus `GET /management/compositions/{ref}/definition` (`foundry.composition.create`) |
+| Run, from either | saves the draft, starts it and opens its run | `POST /management/compositions`, then `POST /compositions/start` (`foundry.composition.start`) |
+| `/console/runs/compositions/:runId` | adds the router's outcome to the run | unchanged (the history route), with the composition's view |
+
+- **Where editing is offered.** Composition authoring is served exactly when the profile's `routes` include
+  `POST /management/compositions` (the composition binds a `composition-definition-store`). The composition screen and
+  the Configurator's home then offer "Edit as a new version" (a created composition), "Save as new" (a deployment
+  composition) and "New composition" with its pattern. Without the route, each shows the reason instead: "This
+  Foundry's composition has no composition definition store, so compositions are read-only here." Discovery, the
+  canvas and runs stay served. If the profile cannot be read, that failure is shown and the editor's own routes decide.
+- **Where the list comes from.** The compositions section lists exactly when the profile's `routes` include
+  `GET /management/compositions` (`servesCompositionListing`, Foundry from slice 4). A Foundry that serves composition
+  views without it (before slice 4), or whose profile cannot be read, keeps wave 1's form that opens a composition by
+  its exact `id@version`.
+- **Patterns offered.** `GRAPH`, `SINGLE` and `ROUTER`, the patterns Foundry runs from slice 4. `SUPERVISOR` and
+  `HANDOFF` are not offered: Foundry refuses them with `PATTERN_NOT_AVAILABLE` until its slices 5 and 6. The new
+  screen without a pattern, or with one not offered, says so ("This Foundry cannot run the X pattern yet: Foundry
+  refuses it with PATTERN_NOT_AVAILABLE, so it is not edited here.") and links the offered patterns; a composition
+  of another pattern shows the same sentence instead of an edit action. The pattern of a
+  draft is fixed when it is created; a different pattern is a new composition.
+- **Deployment compositions are never edited in place.** "Save as new" opens a draft from the deployment's source;
+  Foundry refuses its identity (`COMPOSITION_DEPLOYED` at `/definition/version`) until the author gives a new id or
+  version, and the draft shows that issue on the version field.
+- **Deletion is not offered,** as for agents in wave 3. `DELETE /management/compositions/{ref}` stays Foundry's API.
+
+### 11.2 `foundry-client` additions
+
+- **Calls:**
+  - `listCompositions()`;
+  - `compositionSource(ref)`;
+  - `validateComposition(request)`;
+  - `createComposition(request)`;
+  - `startComposition(compositionRef, input)`.
+
+  `request` is the create request, `{definition}`. `FOUNDRY_OPERATIONS` gains each one with its method, path and
+  permission, checked against the recorded `/openapi.json` like the rest.
+- **The start's caller, both identity paths.** `POST /compositions/start` is a runtime route, not a management route:
+  without identity Foundry reads the trusted caller from the body's `context`, not from the headers, and refuses a
+  start without one. So without identity the client sends `context: {tenantId, userId}` from the session (the same
+  caller its headers name); with identity it sends no context, because Foundry derives it from the token and refuses a
+  supplied one.
+- **Types** mirror Foundry's records:
+  - `FoundryCompositionRequest {definition}`, the definition kept as the author's map;
+  - `FoundryCompositionSummary {ref, digest, source, pattern}`;
+  - `FoundryCompositionValidation {valid, issues, view}`, `view` the composition view (`source: "draft"`) exactly
+    when `valid`;
+  - `FoundryCompositionSource {compositionRef, source, digest, definition}`;
+  - `FoundryCreatedComposition {compositionRef, tenantId, digest, source, pattern, created}`;
+  - `FoundryCompositionRunStart`, the fields of the started run's checkpoint the webapp reads (`runId`, `status`,
+    `errorCode`, `errorMessage`). The checkpoint also carries the run's input and output; the webapp opens the run from
+    the history route, which never does.
+- `servesCompositionAuthoring(profile)` is true when the profile's `routes` include `POST /management/compositions`.
+- `servesCompositionListing(profile)` is true when the profile's `routes` include `GET /management/compositions`.
+- A refused create's issues are on `FoundryApiError.issues`, as for agents. Foundry's envelope code is the first
+  finding's: `INVALID_REQUEST` for reading and rule issues (each issue keeps its own code),
+  `409 COMPOSITION_DEPLOYED`, `409 COMPOSITION_VERSION_EXISTS`, `409 COMPOSITION_VERSION_DELETED` and
+  `400 COMPOSITION_AGENT_UNRESOLVED`.
+
+### 11.3 The draft and its store
+
+- **The draft** is the create request with where it came from: `{sourceRef, request}`, edited with wave 3's pointer
+  functions (`setAt`, `removeAt`), so keys the editor does not know pass through unchanged.
+- **One draft store for both kinds** (Repository, generic over the request): `createDraftRepository(storage,
+  tenantId, kind)` keeps one draft per slot. The kind (`AGENT_DRAFTS`, `COMPOSITION_DRAFTS`; Strategy) names the key
+  prefix, the slot a draft occupies and the reader of a stored request. Agent drafts keep their key,
+  `unfurl.foundry.draft:<tenant>:<sourceRef or "new">`, and `createDraftStore` stays wave 3's agent form of the
+  repository (Adapter). Composition drafts are `unfurl.foundry.composition-draft:<tenant>:<sourceRef or
+  "new:<pattern>">`, so a new router and a new graph are separate drafts and no composition draft can be read as an
+  agent draft. `settle` keeps a newer draft exactly as in 10.6.
+- **A new composition** has the version `1.0.0`, `maxParallelism: 1`, `aggregationPolicy: DECLARATION_ORDER`, an
+  object `inputSchema` and an empty `outputSchema` (no output gate), and by pattern:
+  - `SINGLE`: one task `main`;
+  - `GRAPH`: one task `main` and no edges;
+  - `ROUTER`: a classifier `classify` and one branch `branch-1`, joined by an edge without a condition, and
+    `routing: {}`: neither `maxBranches` nor `onNoRoute` is chosen for the author, so Foundry's `ROUTING_INVALID`
+    stands on those fields until the author chooses (`onNoRoute` has no preselected value).
+  - Each task runs the first agent `GET /management/agents` lists, with the objective `Handle the request.` and the
+    projection `{userMessage: "input.userMessage"}`; the author changes all three. Without a listed agent the
+    `agentRef` is empty and Foundry's issue stands on it.
+- **Renaming a task** updates every reference to it: edges' `from` and `to`, `routing.onNoRoute`, and the
+  `tasks.<id>.output` references in projections and conditions (the reference grammar of Foundry LLD 4.3, matched as
+  whole references). **Removing a task** removes its edges, clears an `onNoRoute` that named it, and leaves references
+  to it in place, so Foundry names each one.
+
+### 11.4 The editor
+
+- **Identity.** `id` and `version`; the version starts empty when the draft came from an existing version, so saving
+  always makes a new version. The pattern is shown, not edited.
+- **Tasks.** The task list adds, renames and removes tasks. The selected task edits `target.agentRef` (from
+  `GET /management/agents`, the deployment's and the tenant's created agents), `objectiveTemplate`,
+  `contextProjection` (JSON), `toolScope` and `permissionScope` (comma-separated), `aggregationKey`, and
+  `failurePolicy` (`FAIL_FAST`, `CONTINUE_WITH_PARTIAL`, `RETRY_TRANSIENT`, `ESCALATE`, or unset for Foundry's
+  `FAIL_FAST`). `budgetEnvelope`, `retryPolicy`, `sourceRefs`, `expectedOutputSchemaRef` and `metadata` are edited in
+  the definition's JSON. A `SINGLE` draft has exactly its one task and offers no add.
+- **The `ROUTER` editor** (LLD 5, "Pattern editors"):
+  - the classifier is the task without an incoming edge, chosen from the tasks; changing it re-points every branch
+    edge to start at it;
+  - each other task is a branch, with its condition (`when.expression`) edited on its edge. The field shows the
+    vocabulary Foundry evaluates (Foundry LLD 4.3): a reference such as `tasks.classify.output.topic` compared with
+    `==` or `!=` to a quoted string, a number, `true`, `false`, `null` or another reference;
+  - `maxBranches`, a number;
+  - `onNoRoute`, chosen explicitly from "(choose)", `FAIL` and each branch. Choosing a branch makes it the fallback:
+    its edge loses its condition, and its field says it runs only when no branch matched. Choosing `FAIL` or another
+    branch gives the former fallback's edge back an empty condition for the author to write.
+- **The `GRAPH` editor:** edges with `from`, `to` and an optional condition, added and removed.
+- **Schemas and the whole definition.** `inputSchema` and `outputSchema` are JSON fields; `outputSchema` says that the
+  output gate validates the combined output, where an agent's output is at `<task>.terminal.output` (Foundry
+  DEPLOYMENT-REFERENCE). The whole definition is a JSON field, for settings without a panel.
+- **The canvas** is drawn from the last view the validate route returned, marked "as last validated" when the current
+  draft is not accepted, with `patternLayout`.
+- **Validation as you edit, save and run** work exactly as 10.5 and 10.6 for agents, with the composition routes:
+  debounced validation whose answers land on the fields their pointers name (`issueTarget`), every issue listed, the
+  draft frozen while a save or run is in flight, `settle` after a save, a `409` keeping the draft with the issue on
+  the version field, Run saving then starting with `POST /compositions/start` and opening the run, a start refusal
+  shown with its permission while the saved version stays saved, and saving only a draft the last answer accepted.
+
+### 11.5 `graph-layout`: the `ROUTER` layout
+
+`patternLayout("ROUTER", graph)` checks the shape and lays it out:
+- the classifier is the one node without an incoming edge; every other node has exactly one incoming edge, from the
+  classifier; anything else answers `{kind: "INVALID_GRAPH", reason}`, never a guessed drawing;
+- the classifier is on the first row and the branches on the second, in definition order, each leading into the output
+  gate and the response node as in `GRAPH`.
+
+The fallback is drawn from data the caller passes: `compositionFlow` labels the fallback's edge "no branch matched
+(onNoRoute)" and adds "fallback" to its task's detail, from the view's `routing.onNoRoute`. A conditional edge is
+labelled with its condition.
+
+### 11.6 Router outcomes in runs
+
+A composition run of a `ROUTER` view shows a **Routing** panel beside its canvas, derived from the run's task statuses
+and the view (`routerOutcome(view, run)`, a pure function):
+- the classifier and its status; until it completes, "The classifier has not finished: no branch is chosen yet";
+- each branch with its condition (or "fallback"), and whether it was **chosen** (it ran: `RUNNING`, `WAITING`,
+  `COMPLETED` or `FAILED`), **not chosen** (`SKIPPED`), or still pending;
+- each branch's outcome comes from its status alone: `CANCELLED` is shown as cancelled, not as chosen, and a branch
+  the run does not list is pending;
+- the decision as a sentence: Foundry's routing refusal first (below), then "The classifier failed: no branch was
+  chosen" (or "was cancelled"), the not-yet-finished sentence above, "No branch matched; the fallback X ran" when only
+  the fallback ran, otherwise the chosen branches ("Chosen: X, Y"), or "The classifier finished; no branch has started
+  yet";
+- Foundry's routing refusals, by the run's error code, with Foundry's message under them: `NO_ROUTE_MATCHED` ("No
+  branch matched, and onNoRoute is FAIL: the run failed") and `ROUTE_LIMIT_EXCEEDED` ("More branches matched than
+  maxBranches allows: the run failed").
+
+The canvas overlay draws each branch's status, so a skipped branch is greyed with the word "skipped". Nothing in the
+panel is guessed: a status the history does not answer is shown as pending.
+
+### 11.7 Tests (wave 4)
+
+- **Client:** each new call's method, path, body and decoded answer against fixtures recorded from Foundry built from
+  slice 4; the start's body `context` only without identity; a refused create's issues; the new `FOUNDRY_OPERATIONS`
+  entries found in the recorded `/openapi.json`; `servesCompositionAuthoring`.
+- **Layouts:** a `ROUTER` picture's rows and gate; `INVALID_GRAPH` for two roots, a branch with two incoming edges and an
+  edge between branches.
+- **Draft model:** new drafts by pattern (no `onNoRoute` or `maxBranches` chosen); a task rename updates edges,
+  `onNoRoute`, projections and conditions; choosing a fallback removes its condition and choosing `FAIL` gives it back;
+  changing the classifier re-points the branch edges; removing a task removes its edges and clears `onNoRoute`.
+- **Draft store:** agent and composition drafts of the same source never meet; a new router and a new graph are separate.
+- **Editor**, replaying the recordings in both identity paths: the validate answer's issues land on the routing fields
+  (`onNoRoute`, `maxBranches`), a branch's condition and a task's agent; `onNoRoute` shows "(choose)" until chosen; a
+  save conflict keeps the draft and asks for a new version; the read-only reasons for a deployment composition and a
+  profile without the store; Run saves, starts with the right caller and opens the run.
+- **Console:** the routing panel for a recorded router run (the chosen branch completed, the other skipped), and for a
+  run that ended `NO_ROUTE_MATCHED`; a non-router run shows no panel.
+- **Real Foundry:** fixtures recorded from Foundry built from slice 4 with `AGENT_DEFINITION_STORE` and
+  `COMPOSITION_DEFINITION_STORE` bound, in both identity paths, and a profile without the composition store for the
+  read-only reason. `scripts/verify-foundry-webapp.mjs` then, on both identity paths, hosted and standalone: opens New
+  composition with the `ROUTER` pattern, waits for Foundry's issues on `onNoRoute` and `maxBranches` with Save
+  disabled, chooses them and writes the branch condition until Foundry accepts the draft and the canvas is drawn, saves
+  and runs it, and waits for the Console to show the router's outcome (the matching branch chosen, the other not
+  chosen) once the run completes. The router's branches run the gate's agent (`UNFURL_FOUNDRY_AGENT`) and branch on
+  whether its output has an `assistantMessage` (`!= null` and `== null`), so the gate needs no particular answer. The
+  gate's read-only Foundry (`UNFURL_FOUNDRY_READONLY_URL`) binds neither definition store, so the same Foundry shows
+  wave 3's agent reason and the composition reason, on the Configurator and on `/configurator/compositions/new`. The
+  secured and open Foundries must bind both stores, and the token needs `foundry.composition.create`,
+  `foundry.composition.start` and `foundry.composition.read`. The Configurator opens the gate's composition from its
+  list.
+- **Fixtures:** `packages/foundry-client/fixtures/foundry-slice4-recorded.json`, recorded from three real Foundry
+  servers built from slice 4 (secured and open with both stores; open without the composition store), with the
+  request bodies sent and the deployment root redacted. The router runs recorded are the matching branch chosen
+  (`history.routed`), `NO_ROUTE_MATCHED` (`history.unroutable`) and the fallback (`history.fallback`); the Console
+  pages history at 200, as the recordings do.

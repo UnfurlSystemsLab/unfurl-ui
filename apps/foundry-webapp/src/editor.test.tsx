@@ -1,73 +1,27 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { act } from "react-test-renderer";
 import type { FoundryAgentRequest } from "@unfurl/foundry-client";
 import { editorTargets } from "./AgentEditor.js";
 import { draftKey } from "./draftStore.js";
-import { VALIDATE_DEBOUNCE_MS } from "./hooks.js";
 import { READ_ONLY_REASON } from "./screens/AgentEditorScreen.js";
 import {
   TENANT,
+  afterValidation,
+  answer,
+  button,
+  field,
+  heldAnswer,
   memoryStorage,
+  openAt,
   recorded,
   recordedBody,
   recordedRunId,
-  renderAt,
-  replayClient,
-  replayFoundry,
+  renderedPointers,
   settle,
-  textOf,
-  type RecordedDeployment,
-  type ReplayAnswer
+  textIn,
+  textOf
 } from "./testSupport.js";
-
-/** The text of one rendered subtree, joined as `textOf` joins the whole tree. */
-function textIn(node: ReactTestInstance | string): string {
-  if (typeof node === "string") return node;
-  return node.children.map(child => typeof child === "string" ? child : ` ${textIn(child)} `).join("").replace(/\s+/g, " ");
-}
-
-/** The rendered field (or group) that edits one JSON Pointer. */
-function field(view: ReactTestRenderer, path: string): ReactTestInstance {
-  const found = view.root.findAll(node => typeof node.type === "string" && node.props["data-pointer"] === path);
-  assert.equal(found.length, 1, `one field edits ${path}`);
-  return found[0]!;
-}
-
-/** Every pointer the rendered editor has a field for. */
-function renderedPointers(view: ReactTestRenderer): string[] {
-  return view.root.findAll(node => typeof node.type === "string" && typeof node.props["data-pointer"] === "string")
-    .map(node => String(node.props["data-pointer"]));
-}
-
-/** A button by its visible text. */
-function button(view: ReactTestRenderer, text: string): ReactTestInstance {
-  const found = view.root.findAll(node => node.type === "button" && textIn(node).trim() === text);
-  assert.equal(found.length, 1, `one button "${text}"`);
-  return found[0]!;
-}
-
-/** Waits out the validation debounce and lets the answer render. */
-async function afterValidation(): Promise<void> {
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, VALIDATE_DEBOUNCE_MS + 50)); });
-  await settle();
-}
-
-/** A recorded answer as a replay override. */
-function answer(name: string): ReplayAnswer {
-  const entry = recorded(name);
-  return { status: entry.status, body: entry.body };
-}
-
-/** An answer held back until the test releases it, so a request stays in flight meanwhile. */
-function heldAnswer(held: ReplayAnswer): { readonly answer: ReplayAnswer; readonly release: () => void } {
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => { release = resolve; });
-  return {
-    answer: async index => { await gate; return typeof held === "function" ? held(index) : held; },
-    release
-  };
-}
 
 /** A recorded request body: the draft that was sent. */
 function sentDraft(name: string): FoundryAgentRequest {
@@ -82,11 +36,7 @@ function keptNewDraft(request: FoundryAgentRequest) {
 }
 
 /** Renders a path against one slice-3 deployment, with overrides and draft storage. */
-async function open(deployment: RecordedDeployment, path: string, overrides: Readonly<Record<string, ReplayAnswer>> = {}, drafts = memoryStorage()) {
-  const replay = replayFoundry(deployment, overrides);
-  const view = await renderAt(path, replayClient(deployment, replay), drafts);
-  return { view, replay, drafts };
-}
+const open = openAt;
 
 const VALIDATE = "POST /management/agents/validate";
 const CREATE = "POST /management/agents";

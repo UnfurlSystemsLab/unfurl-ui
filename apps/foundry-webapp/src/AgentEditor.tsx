@@ -5,10 +5,9 @@
  * the validate route; the answer's issues land on the fields they name, and a valid answer's view redraws the picture.
  * Save and Run post the draft to Foundry. The editor holds no rules of its own: Foundry decides what is valid.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
-  FoundryApiError,
   type FoundryAgentValidation,
   type FoundryAgentView,
   type FoundryCreatedAgent,
@@ -44,6 +43,7 @@ import {
   type BackEdgeId
 } from "./draft.js";
 import type { DraftStore } from "./draftStore.js";
+import { IssueList, SaveStatus, ValidationStatus, parseRunInput, useSaveFlow } from "./draftEditing.js";
 import { CheckboxGroupField, FieldIssues, JsonField, PlacedIssues, SelectField, TextAreaField, TextField, type Choice } from "./editorFields.js";
 import { useFoundrySession } from "./FoundryContext.js";
 import { useDraftValidation, type Loaded } from "./hooks.js";
@@ -63,14 +63,6 @@ export type EditorChoices = {
 
 /** Where the draft came from, as the header says it. */
 export type DraftOrigin = { readonly kind: "new" } | { readonly kind: "created" | "deployment"; readonly ref: string };
-
-/** Save and run progress: idle, saving, refused with issues (the draft kept), failed, or saved but not started. */
-type SaveState =
-  | { readonly state: "idle" }
-  | { readonly state: "saving" }
-  | { readonly state: "refused"; readonly request: AgentDraft["request"]; readonly issues: readonly FoundryDraftIssue[]; readonly conflict: boolean; readonly error: FoundryApiError }
-  | { readonly state: "failed"; readonly error: unknown }
-  | { readonly state: "startFailed"; readonly saved: FoundryCreatedAgent; readonly error: unknown };
 
 /**
  * Every pointer the editor renders a field for (LLD 10.5), for the selected phase: what `issueTarget` places issues on. A
@@ -118,15 +110,11 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
   const [edited, setEdited] = useState(false);
   const [selected, setSelected] = useState(0);
   const [editError, setEditError] = useState<string>();
-  const [saveState, setSaveState] = useState<SaveState>({ state: "idle" });
   const [runInput, setRunInput] = useState("{}");
   const [runInputProblem, setRunInputProblem] = useState<string>();
   const [lastView, setLastView] = useState<FoundryAgentView>();
-  // Set synchronously when a save starts, so a change arriving before the "saving" render is refused too.
-  const inFlight = useRef(false);
-  // An editor the author has left does not navigate when its save answers.
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const flow = useSaveFlow<AgentDraft["request"], FoundryCreatedAgent>(draft, candidate => client.createAgent(candidate), store.settle);
+  const saveState = flow.state;
   const request = draft.request;
   const validation = useDraftValidation(request, (candidate: AgentDraft["request"]) => client.validateAgent(candidate));
 
@@ -145,7 +133,7 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
   const targets = useMemo(() => editorTargets(request, current), [request, current]);
   const placed = useMemo(() => placeIssues(issues, targets), [issues, targets]);
   const viewIsCurrent = answer?.valid === true;
-  const busy = saveState.state === "saving";
+  const busy = flow.busy;
   const canSave = answer?.valid === true && !validation.checking && !busy;
 
   /**
@@ -153,67 +141,37 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
    * change while a save is in flight is refused: the fields are disabled then, and this is the guarantee behind it.
    */
   const change = (edit: (value: AgentDraft["request"]) => AgentDraft["request"]) => {
-    if (inFlight.current) return;
+    if (flow.inFlight.current) return;
     try {
       const next = edit(request);
       setEditError(undefined);
       if (next === request) return;
       setDraft({ ...draft, request: next });
       setEdited(true);
-      setSaveState({ state: "idle" });
+      flow.edited();
     } catch (error) {
       setEditError(error instanceof Error ? error.message : String(error));
     }
   };
 
-  /**
-   * Posts the draft, frozen until the answer; a refusal keeps it and places the issues (a 409 asks for a new version). On
-   * success the kept draft is settled: removed only if it is this draft, so a newer one kept elsewhere stays. A successful
-   * save stays "saving" (frozen) for the caller, which navigates or, for a run, starts it.
-   */
-  const save = async (): Promise<FoundryCreatedAgent | undefined> => {
-    inFlight.current = true;
-    setSaveState({ state: "saving" });
-    const saved: AgentDraft = draft;
-    try {
-      const created = await client.createAgent(saved.request);
-      store.settle(saved);
-      return created;
-    } catch (error) {
-      inFlight.current = false;
-      if (error instanceof FoundryApiError && error.issues.length > 0) {
-        setSaveState({ state: "refused", request: saved.request, issues: error.issues, conflict: error.status === 409, error });
-      } else {
-        setSaveState({ state: "failed", error });
-      }
-      return undefined;
-    }
-  };
-
+  /** Saves the draft (the shared flow, LLD 10.6) and opens the saved version, unless the author has left the editor. */
   const onSave = async () => {
-    const created = await save();
-    if (created && mounted.current) navigate(agentPath(created.agentRef));
+    const created = await flow.save();
+    if (created && flow.mounted.current) navigate(agentPath(created.agentRef));
   };
 
+  /** Saves the draft, starts the saved version with the run input, and opens the run in the Console. */
   const onRun = async () => {
-    let input: unknown;
-    try {
-      input = JSON.parse(runInput);
-    } catch (error) {
-      setRunInputProblem(`The run input is not JSON: ${error instanceof Error ? error.message : String(error)}`);
-      return;
-    }
-    if (input === null || typeof input !== "object" || Array.isArray(input)) { setRunInputProblem("The run input must be a JSON object."); return; }
+    const parsed = parseRunInput(runInput);
+    if ("problem" in parsed) { setRunInputProblem(parsed.problem); return; }
     setRunInputProblem(undefined);
-    const created = await save();
+    const created = await flow.save();
     if (!created) return;
     try {
-      const run = await client.startAgent(created.agentRef, input as Record<string, unknown>);
-      if (mounted.current) navigate(runPath("agent", run.runId));
+      const run = await client.startAgent(created.agentRef, parsed.input);
+      if (flow.mounted.current) navigate(runPath("agent", run.runId));
     } catch (error) {
-      // Saved but not started: the draft is no longer in flight, and edits resume (a further save makes a new version).
-      inFlight.current = false;
-      setSaveState({ state: "startFailed", saved: created, error });
+      flow.startFailed(created, error);
     }
   };
 
@@ -242,7 +200,7 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
           )}
           <ValidationStatus checking={validation.checking} answer={answer} failure={validateFailure} />
           {editError && <p className="foundry-error" role="alert">{editError}</p>}
-          <SaveStatus state={saveState} />
+          <SaveStatus state={saveState} savedLink={saved => <Link to={agentPath(saved.agentRef)}>{saved.agentRef}</Link>} />
           <div className="foundry-actions">
             <button type="button" disabled={!canSave} onClick={() => { void onSave(); }}>Save</button>
             <label>Run input (JSON) <textarea rows={2} value={runInput} disabled={busy} onChange={event => { setRunInput(event.target.value); setRunInputProblem(undefined); }} /></label>
@@ -302,49 +260,6 @@ export function AgentEditor({ initial, restoredAt, origin, store, choices, onDis
         </fieldset>
       </div>
     </PlacedIssues.Provider>
-  );
-}
-
-/** The validate route's state as words: checking, the answer, or why validation (and so saving) is unavailable. */
-function ValidationStatus({ checking, answer, failure }: { readonly checking: boolean; readonly answer: FoundryAgentValidation | undefined; readonly failure: unknown }) {
-  if (failure !== undefined) return <FailureNotice error={failure} action="Foundry could not validate the draft, so it cannot be saved" />;
-  if (checking || answer === undefined) return <p className="foundry-status" role="status">Checking…</p>;
-  return answer.valid
-    ? <p className="foundry-status" role="status">Foundry accepts this draft.</p>
-    : <p className="foundry-status" role="status">Foundry found {answer.issues.length} {answer.issues.length === 1 ? "issue" : "issues"}.</p>;
-}
-
-/** What the last save or run did. */
-function SaveStatus({ state }: { readonly state: SaveState }) {
-  switch (state.state) {
-    case "idle": return null;
-    case "saving": return <p className="foundry-status" role="status">Saving…</p>;
-    case "refused": return (
-      <p className="foundry-error" role="alert">
-        Foundry refused the save ({state.error.code ?? state.error.status}); the draft is kept.
-        {state.conflict ? " Enter a new version and save again: nothing was overwritten." : " Its issues are shown on the fields they name."}
-      </p>
-    );
-    case "failed": return <FailureNotice error={state.error} action="The draft could not be saved; it is kept" />;
-    case "startFailed": return <>
-      <p className="foundry-note" role="note">Saved as <Link to={agentPath(state.saved.agentRef)}>{state.saved.agentRef}</Link>.</p>
-      <FailureNotice error={state.error} action="The run could not be started" />
-    </>;
-  }
-}
-
-/** Every issue of the latest answer, listed with its path, so none is only on a field the author cannot see. */
-function IssueList({ issues, current }: { readonly issues: readonly FoundryDraftIssue[]; readonly current: boolean }) {
-  return (
-    <section className="foundry-panel" aria-label="Issues">
-      <h2>Issues</h2>
-      {issues.length === 0 ? <p>{current ? "None." : "None so far."}</p> : (
-        <ul className="foundry-issues">
-          {issues.map(issue => <li key={`${issue.code}:${issue.path}`} data-issue-path={issue.path}><code>{issue.path}</code>: {issue.message} ({issue.code})</li>)}
-        </ul>
-      )}
-      <FieldIssues path="" />
-    </section>
   );
 }
 

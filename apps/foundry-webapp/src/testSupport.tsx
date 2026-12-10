@@ -1,18 +1,19 @@
 /**
  * Test support for the webapp's tests (LLD-foundry-configurator-and-console 9.5 and 10.7): a fetch that replays the answers
- * recorded from a real Foundry (Phase 10 slice 1, `packages/foundry-client/fixtures/foundry-slice1-recorded.json`, and slice 3,
- * `foundry-slice3-recorded.json`, whose names are looked up as `slice3:<name>` because they repeat slice 1's), and a renderer
- * that mounts the routes as the host does, with a MemoryRouter in place of the BrowserRouter. Not part of the webapp's
- * exports; only tests import it.
+ * recorded from a real Foundry (Phase 10 slice 1, `packages/foundry-client/fixtures/foundry-slice1-recorded.json`; slice 3,
+ * `foundry-slice3-recorded.json`; and slice 4, `foundry-slice4-recorded.json`, whose names are looked up as `slice3:<name>` and
+ * `slice4:<name>` because they repeat slice 1's), a renderer that mounts the routes as the host does, with a MemoryRouter in
+ * place of the BrowserRouter, and the finders the editor tests share. Not part of the webapp's exports; only tests import it.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { ReactElement } from "react";
-import { act, create, type ReactTestRenderer, type ReactTestRendererJSON } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer, type ReactTestRendererJSON } from "react-test-renderer";
 import { MemoryRouter } from "react-router-dom";
 import { createFoundryClient, type FetchLike, type FoundryClient } from "@unfurl/foundry-client";
 import { FoundryApp } from "./FoundryApp.js";
 import type { DraftStorage } from "./draftStore.js";
+import { VALIDATE_DEBOUNCE_MS } from "./hooks.js";
 
 /** One answer recorded from the real Foundry. */
 export type Recorded = {
@@ -30,13 +31,21 @@ export const RECORDED = JSON.parse(readFileSync(new URL("../../../packages/found
 const SLICE3 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client/fixtures/foundry-slice3-recorded.json", import.meta.url), "utf8")) as
   Readonly<Record<string, Recorded>>;
 
-/** Every recording: slice 1's by name, slice 3's as `slice3:<name>`. */
+/**
+ * The slice-4 recordings (composition editing, starting and routing; profiles with both stores, and without the composition
+ * store), by `slice4:<name>`.
+ */
+const SLICE4 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client/fixtures/foundry-slice4-recorded.json", import.meta.url), "utf8")) as
+  Readonly<Record<string, Recorded>>;
+
+/** Every recording: slice 1's by name, slice 3's as `slice3:<name>`, slice 4's as `slice4:<name>`. */
 const ALL_RECORDED: Readonly<Record<string, Recorded>> = {
   ...RECORDED,
-  ...Object.fromEntries(Object.entries(SLICE3).map(([name, entry]) => [`slice3:${name}`, entry]))
+  ...Object.fromEntries(Object.entries(SLICE3).map(([name, entry]) => [`slice3:${name}`, entry])),
+  ...Object.fromEntries(Object.entries(SLICE4).map(([name, entry]) => [`slice4:${name}`, entry]))
 };
 
-/** Lookup helper: one recorded answer by name (`slice3:` for the slice-3 recordings). */
+/** Lookup helper: one recorded answer by name (`slice3:` and `slice4:` for those slices' recordings). */
 export function recorded(name: string): Recorded {
   const entry = ALL_RECORDED[name];
   assert.ok(entry, `recorded fixture ${name}`);
@@ -65,11 +74,15 @@ export type ReplayAnswer = ReplayedAnswer | ((callIndex: number) => ReplayedAnsw
 /** What a replaying fetch saw. */
 export type Replay = { readonly fetch: FetchLike; readonly sent: { readonly url: string; readonly init: Parameters<FetchLike>[1] }[] };
 
-/** A recorded deployment: slice 1's two, and slice 3's three (with the store on both identity paths, and without it). */
-export type RecordedDeployment = "secured" | "open" | "slice3:secured" | "slice3:open" | "slice3:readonly";
+/**
+ * A recorded deployment: slice 1's two, slice 3's three (with the agent store on both identity paths, and without it), and
+ * slice 4's three (with both stores on both identity paths, and without the composition store).
+ */
+export type RecordedDeployment = "secured" | "open" | "slice3:secured" | "slice3:open" | "slice3:readonly"
+  | "slice4:secured" | "slice4:open" | "slice4:readonly";
 
 /**
- * Test double (Replay): a fetch that answers each request with the successful answer recorded for the same method and
+ * Test double (Replay): a fetch that answers each request with the successful (2xx) answer recorded for the same method and
  * path in the chosen deployment, or with a test's override keyed `"METHOD /path?query"`. A request nothing answers fails
  * the test, so a screen can never pass by calling a route the real Foundry was not asked. Of several recorded answers for
  * one route, the first is replayed; a test that needs another names it in an override.
@@ -78,7 +91,7 @@ export function replayFoundry(deployment: RecordedDeployment, overrides: Readonl
   const answers = new Map<string, ReplayedAnswer>();
   for (const [name, entry] of Object.entries(ALL_RECORDED)) {
     const key = `${entry.request.method} ${entry.request.path}`;
-    if (name.startsWith(`${deployment}.`) && entry.status === 200 && !answers.has(key)) answers.set(key, entry);
+    if (name.startsWith(`${deployment}.`) && entry.status >= 200 && entry.status < 300 && !answers.has(key)) answers.set(key, entry);
   }
   const calls = new Map<string, number>();
   const sent: Replay["sent"] = [];
@@ -158,4 +171,60 @@ export function textOf(renderer: ReactTestRenderer): string {
 /** The rendered elements of one type with a class. */
 export function byClass(renderer: ReactTestRenderer, type: string, className: string) {
   return renderer.root.findAll(node => node.type === type && typeof node.props.className === "string" && node.props.className.split(" ").includes(className));
+}
+
+/** The text of one rendered subtree, joined as `textOf` joins the whole tree. */
+export function textIn(node: ReactTestInstance | string): string {
+  if (typeof node === "string") return node;
+  return node.children.map(child => typeof child === "string" ? child : ` ${textIn(child)} `).join("").replace(/\s+/g, " ");
+}
+
+/** The rendered field (or group) that edits one JSON Pointer; exactly one must. */
+export function field(view: ReactTestRenderer, path: string): ReactTestInstance {
+  const found = view.root.findAll(node => typeof node.type === "string" && node.props["data-pointer"] === path);
+  assert.equal(found.length, 1, `one field edits ${path}`);
+  return found[0]!;
+}
+
+/** Every pointer the rendered editor has a field for. */
+export function renderedPointers(view: ReactTestRenderer): string[] {
+  return view.root.findAll(node => typeof node.type === "string" && typeof node.props["data-pointer"] === "string")
+    .map(node => String(node.props["data-pointer"]));
+}
+
+/** A button by its visible text; exactly one must show it. */
+export function button(view: ReactTestRenderer, text: string): ReactTestInstance {
+  const found = view.root.findAll(node => node.type === "button" && textIn(node).trim() === text);
+  assert.equal(found.length, 1, `one button "${text}"`);
+  return found[0]!;
+}
+
+/** Waits out the validation debounce and lets the answer render. */
+export async function afterValidation(): Promise<void> {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, VALIDATE_DEBOUNCE_MS + 50)); });
+  await settle();
+}
+
+/** A recorded answer as a replay override. */
+export function answer(name: string): ReplayAnswer {
+  const entry = recorded(name);
+  return { status: entry.status, body: entry.body };
+}
+
+/** An answer held back until the test releases it, so a request stays in flight meanwhile. */
+export function heldAnswer(held: ReplayAnswer): { readonly answer: ReplayAnswer; readonly release: () => void } {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  return {
+    answer: async index => { await gate; return typeof held === "function" ? held(index) : held; },
+    release
+  };
+}
+
+/** Renders a path against one recorded deployment, with overrides and draft storage. */
+export async function openAt(deployment: RecordedDeployment, path: string, overrides: Readonly<Record<string, ReplayAnswer>> = {},
+                             drafts = memoryStorage()) {
+  const replay = replayFoundry(deployment, overrides);
+  const view = await renderAt(path, replayClient(deployment, replay), drafts);
+  return { view, replay, drafts };
 }

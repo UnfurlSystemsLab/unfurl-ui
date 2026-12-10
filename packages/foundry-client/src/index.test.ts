@@ -11,8 +11,11 @@ import {
   isTerminalRunStatus,
   parseExactRef,
   servesAgentAuthoring,
+  servesCompositionAuthoring,
+  servesCompositionListing,
   servesCompositionViews,
   type FoundryAgentRequest,
+  type FoundryCompositionRequest,
   type FoundryProfile
 } from "./index.js";
 
@@ -34,9 +37,18 @@ const SLICE3 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice3-recor
   readonly request: { readonly body?: unknown };
 }>;
 
-/** Lookup helper: one recorded answer by name (`slice3:` for the slice-3 recordings). */
+/**
+ * The answers recorded from Foundry built from Phase 10 slice 4 (fixtures/foundry-slice4-recorded.json): composition editing,
+ * starting and routing on both identity paths, and a profile without the composition store; looked up as `slice4:<name>`.
+ */
+const SLICE4 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice4-recorded.json", import.meta.url), "utf8")) as Record<string, Recorded & {
+  readonly request: { readonly body?: unknown };
+}>;
+
+/** Lookup helper: one recorded answer by name (`slice3:` and `slice4:` for those slices' recordings). */
 function recorded(name: string): Recorded & { readonly request: { readonly body?: unknown } } {
-  const entry = name.startsWith("slice3:") ? SLICE3[name.slice("slice3:".length)] : RECORDED[name];
+  const entry = name.startsWith("slice3:") ? SLICE3[name.slice("slice3:".length)]
+    : name.startsWith("slice4:") ? SLICE4[name.slice("slice4:".length)] : RECORDED[name];
   assert.ok(entry, `recorded fixture ${name}`);
   return entry;
 }
@@ -207,9 +219,103 @@ describe("agent editing (wave 3)", () => {
   });
 });
 
+describe("composition editing (wave 4)", () => {
+  /** A client over one recorded slice-4 answer, on the recording's identity path. */
+  function client4(name: string) {
+    const replayed = replay(`slice4:${name}`);
+    const secured = name.startsWith("secured.");
+    return { ...replayed, client: createFoundryClient({ baseUrl: "https://foundry.test", fetch: replayed.fetch, tenantId: "tenant-air", userId: "operator",
+      ...(secured ? { getAccessToken: async () => "token-1" } : {}) }) };
+  }
+  /** The request body a recording sent, as a composition create request. */
+  const sentRequest = (name: string) => recorded(`slice4:${name}`).request.body as FoundryCompositionRequest;
+
+  it("sends each composition call's method, path and body, and decodes the recorded answers, on both identity paths", async () => {
+    for (const path of ["secured", "open"] as const) {
+      const cases: [string, (client: ReturnType<typeof createFoundryClient>) => Promise<unknown>][] = [
+        [`${path}.compositions.created`, client => client.listCompositions()],
+        [`${path}.compositionSource.deployment`, client => client.compositionSource("air-review@1.0.0")],
+        [`${path}.compositionSource.created`, client => client.compositionSource("triage@1.0.0")],
+        [`${path}.validate.namedRouter`, client => client.validateComposition(sentRequest(`${path}.validate.namedRouter`))],
+        [`${path}.validate.valid`, client => client.validateComposition(sentRequest(`${path}.validate.valid`))],
+        [`${path}.create`, client => client.createComposition(sentRequest(`${path}.create`))],
+        [`${path}.start.routed`, client => client.startComposition("triage@1.0.0", { userMessage: "hello" })],
+        [`${path}.start.unroutable`, client => client.startComposition("triage@1.1.0", { userMessage: "hello" })]
+      ];
+      for (const [name, invoke] of cases) {
+        const { client, sent } = client4(name);
+        const expected = recorded(`slice4:${name}`);
+        assert.deepEqual(await invoke(client), expected.body, name);
+        assert.equal(sent[0]?.url, `https://foundry.test${expected.request.path}`, name);
+        assert.equal(sent[0]?.init?.method, expected.request.method, name);
+        if (expected.request.body !== undefined) assert.deepEqual(JSON.parse(String(sent[0]?.init?.body)), expected.request.body, name);
+        assert.equal(sent[0]?.init?.headers?.["X-Unfurl-Tenant"], path === "open" ? "tenant-air" : undefined, name);
+      }
+    }
+    const valid = recorded("slice4:secured.validate.valid").body as { valid: boolean; view: { source: string; pattern: string } };
+    assert.equal(valid.valid, true);
+    assert.deepEqual([valid.view.source, valid.view.pattern], ["draft", "ROUTER"]);
+  });
+
+  it("names the trusted caller in the start's body only without identity, as Foundry requires on each path", async () => {
+    const secured = client4("secured.start.routed");
+    await secured.client.startComposition("triage@1.0.0", { userMessage: "hello" });
+    assert.equal(JSON.parse(String(secured.sent[0]?.init?.body)).context, undefined);
+    const open = client4("open.start.routed");
+    await open.client.startComposition("triage@1.0.0", { userMessage: "hello" });
+    assert.deepEqual(JSON.parse(String(open.sent[0]?.init?.body)).context, { tenantId: "tenant-air", userId: "operator" });
+    // What Foundry answers otherwise: a supplied context refused with identity, a missing one refused without it.
+    assert.equal(recorded("slice4:secured.start.contextSupplied").status, 400);
+    assert.match(String((recorded("slice4:secured.start.contextSupplied").body as { error: string }).error), /must not be supplied/);
+    assert.equal((recorded("slice4:open.start.noContext").body as { code: string }).code, "INVALID_REQUEST");
+  });
+
+  it("carries a refused save's issues, each at its element, and a refused start's permission", async () => {
+    for (const [name, status, code] of [["secured.create.invalid", 400, "INVALID_REQUEST"], ["open.create.invalid", 400, "INVALID_REQUEST"],
+      ["secured.create.conflict", 409, "COMPOSITION_VERSION_EXISTS"], ["open.create.conflict", 409, "COMPOSITION_VERSION_EXISTS"]] as const) {
+      const { client } = client4(name);
+      await assert.rejects(client.createComposition(sentRequest(name)), (error: unknown) => {
+        assert.ok(error instanceof FoundryApiError);
+        assert.equal(error.status, status, name);
+        assert.equal(error.code, code, name);
+        assert.deepEqual(error.issues, (recorded(`slice4:${name}`).body as { issues: unknown }).issues, name);
+        assert.equal(error.permission, "foundry.composition.create");
+        return true;
+      });
+    }
+    const invalid = recorded("slice4:secured.create.invalid").body as { issues: { code: string; path: string }[] };
+    assert.deepEqual(invalid.issues.map(issue => `${issue.code}@${issue.path}`), ["CONDITION_INVALID@/definition/edges/0/when",
+      "ROUTING_INVALID@/definition/routing/onNoRoute", "ROUTING_INVALID@/definition/routing/maxBranches",
+      "COMPOSITION_AGENT_UNRESOLVED@/definition/tasks/1/target/agentRef"]);
+    const forbidden = client4("secured.start.forbidden");
+    await assert.rejects(forbidden.client.startComposition("triage@1.0.0", { userMessage: "hello" }),
+      (error: unknown) => error instanceof FoundryApiError && error.status === 403 && foundryErrorMessage(error).includes("foundry.composition.start"));
+  });
+
+  it("knows whether a profile lists compositions and serves their authoring, from its routes", () => {
+    for (const name of ["slice4:secured.profile", "slice4:open.profile"]) {
+      assert.ok(servesCompositionListing(recorded(name).body as FoundryProfile), name);
+      assert.ok(servesCompositionAuthoring(recorded(name).body as FoundryProfile), name);
+    }
+    const readonly = recorded("slice4:readonly.profile").body as FoundryProfile;
+    assert.ok(servesCompositionListing(readonly));
+    assert.ok(!servesCompositionAuthoring(readonly));
+    assert.equal(recorded("slice4:readonly.compositionSource").status, 404);
+    assert.equal(recorded("slice4:readonly.validate").status, 405);
+    // A slice-1 Foundry serves composition views without their listing.
+    assert.ok(!servesCompositionListing(recorded("secured.profile").body as FoundryProfile));
+  });
+
+  it("refuses to start without a composition reference, before sending", async () => {
+    const { client, sent } = client4("secured.start.routed");
+    await assert.rejects(client.startComposition(" ", {}), /compositionRef is required/);
+    assert.equal(sent.length, 0);
+  });
+});
+
 describe("route table", () => {
-  it("matches Foundry's served OpenAPI (slice 3): every method, path and permission", () => {
-    const openapi = recorded("slice3:secured.openapi").body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
+  it("matches Foundry's served OpenAPI (slice 4): every method, path and permission", () => {
+    const openapi = recorded("slice4:secured.openapi").body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
     for (const [name, operation] of Object.entries(FOUNDRY_OPERATIONS)) {
       const documented = openapi.paths[operation.path]?.[operation.method.toLowerCase()];
       assert.ok(documented, `${name}: ${operation.method} ${operation.path} is served`);

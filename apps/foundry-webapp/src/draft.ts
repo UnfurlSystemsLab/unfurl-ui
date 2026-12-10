@@ -13,6 +13,9 @@ export type AgentDraft = { readonly sourceRef: string | null; readonly request: 
 /** A JSON object as the draft holds it. */
 type JsonObject = Readonly<Record<string, unknown>>;
 
+/** Any create request with a definition (an agent's, or a composition's `{definition}`): what the shared helpers read. */
+export type DraftRequest = { readonly definition: JsonObject };
+
 /** The four back edges of loop shape version 1 (HLD 5.2), in the order the editor lists them. */
 export const BACK_EDGE_IDS = ["tool-round", "correction", "turn", "budget-stop"] as const;
 
@@ -94,20 +97,20 @@ export function phasesOf(request: FoundryAgentRequest): readonly JsonObject[] {
   return Array.isArray(phases) ? phases.filter((phase): phase is JsonObject => phase !== null && typeof phase === "object") : [];
 }
 
-/** The draft's conditional edges (`EdgeDefinition {from, to, when: {expression}}`). */
-export function edgesOf(request: FoundryAgentRequest): readonly JsonObject[] {
+/** The draft's edges (`EdgeDefinition {from, to, when: {expression}}`), an agent's or a composition's. */
+export function edgesOf(request: DraftRequest): readonly JsonObject[] {
   const edges = request.definition.edges;
   return Array.isArray(edges) ? edges.filter((edge): edge is JsonObject => edge !== null && typeof edge === "object") : [];
 }
 
 /** A string list at a pointer (absent or malformed is empty). */
-export function stringsAt(request: FoundryAgentRequest, path: string): readonly string[] {
+export function stringsAt(request: DraftRequest, path: string): readonly string[] {
   const value = getAt(request, path);
   return Array.isArray(value) ? value.map(String) : [];
 }
 
 /** Text at a pointer for an input field: a string as is, a number as written, anything else empty. */
-export function textAt(request: FoundryAgentRequest, path: string): string {
+export function textAt(request: DraftRequest, path: string): string {
   const value = getAt(request, path);
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
@@ -209,7 +212,7 @@ export function removePhase(request: FoundryAgentRequest, phaseId: string): Foun
 }
 
 /** Adds (or removes) one value of a string list at a pointer, keeping the list's order. */
-export function toggleListValue(request: FoundryAgentRequest, path: string, value: string, present: boolean): FoundryAgentRequest {
+export function toggleListValue<R extends DraftRequest>(request: R, path: string, value: string, present: boolean): R {
   const values = stringsAt(request, path);
   if (present === values.includes(value)) return request;
   return setAt(request, path, present ? [...values, value] : values.filter(existing => existing !== value));
@@ -255,13 +258,13 @@ export function numberOrText(text: string): number | string | undefined {
 }
 
 /** Sets a field from an editor's text with {@link numberOrText}: a blank field removes the setting. */
-export function setNumberField(request: FoundryAgentRequest, path: string, text: string): FoundryAgentRequest {
+export function setNumberField<R extends DraftRequest>(request: R, path: string, text: string): R {
   const value = numberOrText(text);
   return value === undefined ? removeAt(request, path) : setAt(request, path, value);
 }
 
 /** Sets an optional text field: a blank field removes the setting, so Foundry sees it unset rather than blank. */
-export function setTextField(request: FoundryAgentRequest, path: string, text: string): FoundryAgentRequest {
+export function setTextField<R extends DraftRequest>(request: R, path: string, text: string): R {
   return text === "" ? removeAt(request, path) : setAt(request, path, text);
 }
 
