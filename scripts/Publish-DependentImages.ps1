@@ -179,7 +179,8 @@ $services = @(
         Dockerfile = 'Dockerfile'
         JarFile = 'target/unfurl-foundry-0.1.0-SNAPSHOT.jar'
         # Packaging Foundry copies its provider plugins into target/providers for the image, so they install first.
-        Prerequisites = @('foundry-conversation-api/pom.xml', 'foundry-provider-api/pom.xml', 'providers/pom.xml')
+        Prerequisites = @('foundry-conversation-api/pom.xml', 'foundry-provider-api/pom.xml', 'foundry-runtime-api/pom.xml',
+            'foundry-runtime-codec/pom.xml', 'providers/pom.xml')
     },
     [pscustomobject]@{
         Name = 'Flow Runtime'
