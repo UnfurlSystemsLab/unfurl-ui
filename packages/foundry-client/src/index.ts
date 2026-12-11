@@ -6,6 +6,8 @@
  * choices. Wave 4 adds composition editing (LLD 11.2): discovery, a composition's editable source, validate, create and start.
  * Wave 2 adds the durable views (LLD 13.2): histories of stored events with their completeness, wait discovery, the approvals
  * listing, and one call per route that resolves a wait.
+ * Wave 5 adds no call (LLD 12.2): the supervisor fields of the run view and histories, and `servesSupervisors`. Wave 2's
+ * worker pieces add the two continue-worker calls and the `WORKER` wait kind (LLD 13.2), from Foundry's slice 5.
  */
 import { HttpApiError, createHttpTransport, queryString, type AccessTokenProvider, type FetchLike, type HttpMethod } from "@unfurl/http-transport";
 
@@ -96,8 +98,23 @@ export type FoundryCompositionView = {
   readonly workers: readonly { readonly supervisorTaskId: string; readonly agentRef: string }[];
 };
 
-/** A phase's tool-approval wait identity; the arguments stay protected. */
-export type FoundryToolWait = { readonly toolCallId: string; readonly approvalId: string; readonly toolName: string };
+/**
+ * A phase's tool wait identity; the arguments stay protected (Foundry `ToolWaitView`). An `APPROVAL` wait has its `approvalId`;
+ * a `WORKER` wait (from Foundry slice 5, LLD 12.2) is a supervisor waiting on its worker's run `childRunId`, the agent tool
+ * `toolName` having started it. Before slice 5 `waitKind` is absent, and the wait is an approval.
+ */
+export type FoundryToolWait = {
+  readonly toolCallId: string;
+  readonly approvalId: string | null;
+  readonly toolName: string;
+  readonly waitKind?: "APPROVAL" | "WORKER" | string;
+  readonly childRunId?: string | null;
+};
+
+/** True for a supervisor's wait on its worker run (LLD 12.1). */
+export function isWorkerWait(wait: FoundryToolWait): wait is FoundryToolWait & { readonly waitKind: "WORKER"; readonly childRunId: string } {
+  return wait.waitKind === "WORKER" && typeof wait.childRunId === "string" && wait.childRunId !== "";
+}
 
 /** One phase of an agent run. */
 export type FoundryPhaseRun = {
@@ -131,13 +148,18 @@ export type FoundryAgentRun = {
 /** The content-free agent run summary of a history (never the output). */
 export type FoundryAgentRunSummary = Omit<FoundryAgentRun, "tenantId" | "agentId" | "agentVersion" | "output"> & { readonly agentRef: string };
 
-/** One composition task of a run summary. */
+/**
+ * One composition task of a run summary. From Foundry slice 5 (LLD 12.2) a dispatched task names its latest activation and
+ * the agent run it started; a task never dispatched has neither.
+ */
 export type FoundryTaskRun = {
   readonly taskId: string;
   readonly status: FoundryItemStatus;
   readonly attempts: number;
   readonly startedAt: FoundryInstant | null;
   readonly completedAt: FoundryInstant | null;
+  readonly childRunId?: string;
+  readonly activationId?: string;
 };
 
 /** The content-free composition run summary of a history (no input or output). */
@@ -163,7 +185,13 @@ export type FoundryCheckpointEntry = {
   readonly pendingWait: { readonly kind: string; readonly referenceId: string } | null;
 };
 
-/** An external call of the run (model, tool or child agent), with its latest journal status; never its request or result. */
+/** The worker an agent tool's call started (Foundry slice 5, LLD 12.2): the worker agent, its run and the activation. */
+export type FoundryDelegation = { readonly workerRef: string; readonly childRunId: string; readonly activationId: string };
+
+/**
+ * An external call of the run (model, tool or child agent), with its latest journal status; never its request or result. An
+ * agent tool's `TOOL` call whose worker started carries `delegation`.
+ */
 export type FoundryCallEntry = {
   readonly type: "CALL";
   readonly callId: string;
@@ -173,6 +201,7 @@ export type FoundryCallEntry = {
   readonly failureCode: string | null;
   readonly at: FoundryInstant;
   readonly updatedAt: FoundryInstant;
+  readonly delegation?: FoundryDelegation;
 };
 
 /** One timeline entry, ordered by time. */
@@ -249,8 +278,8 @@ export function isEventHistory<Run>(history: FoundryHistory<Run>): history is Fo
 /** The run kinds a wait belongs to (Foundry LLD 9.2). */
 export type FoundryWaitRunKind = "AGENT" | "HARNESS" | "COMPOSITION";
 
-/** The wait kinds Foundry lists and filters by (Foundry LLD 9.2). */
-export const FOUNDRY_WAIT_KINDS = ["APPROVAL", "CLARIFICATION", "ESCALATION", "TASK_ESCALATION", "TASK_CHILD_WAITING",
+/** The wait kinds Foundry lists and filters by (Foundry LLD 9.2); `WORKER` from its slice 5. */
+export const FOUNDRY_WAIT_KINDS = ["APPROVAL", "CLARIFICATION", "ESCALATION", "WORKER", "TASK_ESCALATION", "TASK_CHILD_WAITING",
   "TASK_OUTCOME_UNKNOWN", "SIGNAL"] as const;
 
 /** One wait kind Foundry filters by. */
@@ -296,6 +325,12 @@ export const MAX_APPROVALS_PAGE = 500;
 
 /** The exact tool call an approved continuation runs: the waiting run, its phase, the tool call and its approval. */
 export type FoundryToolCallRef = { readonly runId: string; readonly phaseId: string; readonly toolCallId: string; readonly approvalId: string };
+
+/**
+ * The agent-tool call a supervisor waits on its worker for (Foundry LLD 6.4): the waiting supervisor run, its phase and the
+ * tool call. A worker wait has no approval, so none is named.
+ */
+export type FoundryWorkerCallRef = { readonly runId: string; readonly phaseId: string; readonly toolCallId: string };
 
 /** The fields of a run a resolution answers that the Console reads (agent and harness runs, composition checkpoints). */
 export type FoundryResolvedRun = { readonly runId: string; readonly status: string };
@@ -450,6 +485,11 @@ export const FOUNDRY_OPERATIONS = {
   continueHarnessTool: { method: "POST", path: "/management/harness/continue-tool", permission: "foundry.harness.resume",
     underneath: ["foundry.agent.resume"] },
   cancelHarness: { method: "POST", path: "/management/harness/cancel", permission: "foundry.harness.cancel" },
+  // Foundry slice 5 (Foundry LLD 6.4): a supervisor continued once its worker finished. A harness's worker continuation runs the
+  // agent worker continuation, which `AgentContinuationAuthorizer.mayContinueWorker` checks with foundry.agent.resume.
+  continueWorker: { method: "POST", path: "/management/agents/continue-worker", permission: "foundry.agent.resume" },
+  continueHarnessWorker: { method: "POST", path: "/management/harness/continue-worker", permission: "foundry.harness.resume",
+    underneath: ["foundry.agent.resume"] },
   resumeComposition: { method: "POST", path: "/compositions/resume", permission: "foundry.composition.resume" }
 } as const satisfies Readonly<Record<string, FoundryOperation>>;
 
@@ -547,7 +587,7 @@ function isDraftIssue(value: unknown): value is FoundryDraftIssue {
   return typeof issue.code === "string" && typeof issue.path === "string" && typeof issue.message === "string";
 }
 
-/** The client's calls: wave 1's reads, wave 3's agent editing, wave 4's composition editing and wave 2's waits. */
+/** The client's calls: wave 1's reads, wave 3's agent editing, wave 4's composition editing and wave 2's waits (with continue-worker). */
 export type FoundryClient = {
   /** True when identity is in the contract (the client sends bearer tokens), false on a trusted network. */
   readonly identity: boolean;
@@ -605,6 +645,13 @@ export type FoundryClient = {
   readonly continueHarnessTool: (harnessRunId: string, call: FoundryToolCallRef) => Promise<FoundryResolvedRun>;
   /** Cancels a nonterminal harness run. */
   readonly cancelHarness: (runId: string) => Promise<FoundryResolvedRun>;
+  /**
+   * Continues a supervisor whose worker run finished (Foundry slice 5): it adopts the worker's outcome and sends nothing to the
+   * worker again. Refused `409 WORKER_NOT_FINISHED` while the worker is not terminal.
+   */
+  readonly continueWorker: (call: FoundryWorkerCallRef) => Promise<FoundryResolvedRun>;
+  /** Continues a harness whose child supervisor waits on a worker that finished (Foundry slice 5), inside the harness. */
+  readonly continueHarnessWorker: (runId: string) => Promise<FoundryResolvedRun>;
   /**
    * Answers one open composition wait with a typed decision (Foundry LLD 9.3). Like a start, the caller is named in the
    * body's `context` without identity and by the token with it.
@@ -730,6 +777,9 @@ export function createFoundryClient(options: FoundryClientOptions): FoundryClien
     continueHarnessTool: async (harnessRunId, toolCall) =>
       call("continueHarnessTool", {}, "", { harnessRunId: required("harnessRunId", harnessRunId), ...toolCallBody(toolCall) }),
     cancelHarness: async runId => call("cancelHarness", {}, "", { runId: required("runId", runId) }),
+    continueWorker: async workerCall => call("continueWorker", {}, "", { runId: required("runId", workerCall.runId),
+      phaseId: required("phaseId", workerCall.phaseId), toolCallId: required("toolCallId", workerCall.toolCallId) }),
+    continueHarnessWorker: async runId => call("continueHarnessWorker", {}, "", { runId: required("runId", runId) }),
     resolveCompositionWait: async (runId, waitRef, decision) => call("resumeComposition", {}, "",
       { runId: required("runId", runId), waitRef: required("waitRef", waitRef), decision: required("decision", decision), ...runtimeCaller }),
     signalComposition: async (runId, signal) => call("resumeComposition", {}, "", { runId: required("runId", runId), signal, ...runtimeCaller })
@@ -778,6 +828,23 @@ export function servesCompositionAuthoring(profile: FoundryProfile): boolean {
 /** True when the profile serves wait discovery, `GET /management/waits` (Foundry LLD 9.2, from its slice 2). */
 export function servesWaits(profile: FoundryProfile): boolean {
   return profile.routes.includes("GET /management/waits");
+}
+
+/**
+ * True when the Foundry runs supervisors: the profile serves `POST /management/agents/continue-worker`, which Foundry adds in
+ * the slice that runs the `SUPERVISOR` pattern (its slice 5; LLD 12.1). A Foundry before it refuses the pattern with
+ * `PATTERN_NOT_AVAILABLE`, so the editor does not offer it there.
+ */
+export function servesSupervisors(profile: FoundryProfile): boolean {
+  return profile.routes.includes("POST /management/agents/continue-worker");
+}
+
+/**
+ * The wait kinds this Foundry filters by (LLD 13.4): every kind, except `WORKER` before slice 5 (`servesSupervisors`), which
+ * Foundry would refuse as an unknown kind with `400`.
+ */
+export function servedWaitKinds(profile: FoundryProfile): readonly FoundryWaitKind[] {
+  return servesSupervisors(profile) ? FOUNDRY_WAIT_KINDS : FOUNDRY_WAIT_KINDS.filter(kind => kind !== "WORKER");
 }
 
 /** Splits an exact `id@version` reference; anything else is refused, as Foundry refuses it. */

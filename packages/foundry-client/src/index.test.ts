@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import type { FetchLike } from "@unfurl/http-transport";
 import {
   FOUNDRY_OPERATIONS,
+  FOUNDRY_WAIT_KINDS,
   FoundryApiError,
   createFoundryClient,
   foundryErrorMessage,
@@ -16,7 +17,10 @@ import {
   servesCompositionAuthoring,
   servesCompositionListing,
   servesCompositionViews,
+  servedWaitKinds,
   servesWaits,
+  servesSupervisors,
+  isWorkerWait,
   type FoundryAgentRequest,
   type FoundryCompositionRequest,
   type FoundryHistory,
@@ -58,11 +62,22 @@ const SLICE2 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice2-recor
   readonly request: { readonly body?: unknown };
 }>;
 
-/** Lookup helper: one recorded answer by name (`slice3:`, `slice4:` and `slice2:` for those slices' recordings). */
+/**
+ * The answers recorded from Foundry built from Phase 10 slice 5 (fixtures/foundry-slice5-recorded.json): supervisors, their
+ * composition runs and worker waits on both identity paths, with a delegating provider stub; looked up as `slice5:<name>`.
+ */
+const SLICE5 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice5-recorded.json", import.meta.url), "utf8")) as Record<string, Recorded & {
+  readonly request: { readonly body?: unknown };
+}>;
+
+/** The recordings looked up by a `slice<n>:` prefix, by that prefix. */
+const BY_PREFIX: Readonly<Record<string, Readonly<Record<string, Recorded & { readonly request: { readonly body?: unknown } }>>>> =
+  { slice2: SLICE2, slice3: SLICE3, slice4: SLICE4, slice5: SLICE5 };
+
+/** Lookup helper: one recorded answer by name (`slice2:`, `slice3:`, `slice4:` and `slice5:` for those slices' recordings). */
 function recorded(name: string): Recorded & { readonly request: { readonly body?: unknown } } {
-  const entry = name.startsWith("slice3:") ? SLICE3[name.slice("slice3:".length)]
-    : name.startsWith("slice4:") ? SLICE4[name.slice("slice4:".length)]
-      : name.startsWith("slice2:") ? SLICE2[name.slice("slice2:".length)] : RECORDED[name];
+  const colon = name.indexOf(":");
+  const entry = colon < 0 ? RECORDED[name] : BY_PREFIX[name.slice(0, colon)]?.[name.slice(colon + 1)];
   assert.ok(entry, `recorded fixture ${name}`);
   return entry;
 }
@@ -331,7 +346,8 @@ describe("durable views (wave 2)", () => {
   /** A client over one recorded slice-2 answer, on the recording's identity path. */
   function client2(name: string) {
     const replayed = replay(`slice2:${name}`);
-    const secured = name.startsWith("secured.");
+    // Wave 2's deployments with identity in the contract: secured, and lead (no event store).
+    const secured = name.startsWith("secured.") || name.startsWith("lead.");
     return { ...replayed, client: createFoundryClient({ baseUrl: "https://foundry.test", fetch: replayed.fetch, tenantId: "tenant-air", userId: "operator",
       ...(secured ? { getAccessToken: async () => "token-2" } : {}) }) };
   }
@@ -348,7 +364,8 @@ describe("durable views (wave 2)", () => {
       assert.equal(decodeURIComponent(sent[0]!.url), `https://foundry.test${expected.request.path}`, name);
       assert.equal(sent[0]?.init?.method, expected.request.method, name);
       if (expected.request.body !== undefined) assert.deepEqual(JSON.parse(String(sent[0]?.init?.body)), expected.request.body, name);
-      assert.equal(sent[0]?.init?.headers?.["X-Unfurl-Tenant"], name.startsWith("open.") ? "tenant-air" : undefined, name);
+      const trusted = name.startsWith("open.") || name.startsWith("plain.");
+      assert.equal(sent[0]?.init?.headers?.["X-Unfurl-Tenant"], trusted ? "tenant-air" : undefined, name);
     }
   }
 
@@ -386,6 +403,77 @@ describe("durable views (wave 2)", () => {
       const grant = recorded(`slice2:${path}.approveHarness`).body as { approvalToken: string };
       assert.match(grant.approvalToken, /^[0-9a-f]{64}$/, path);
       assert.equal(sentBody(`${path}.resumeHarness.approval`).signal.approvalToken, grant.approvalToken, path);
+    }
+  });
+
+  it("continues a supervisor whose worker finished, and a harness whose child supervisor's worker did, on both identity paths", async () => {
+    for (const path of ["secured", "open"] as const) {
+      await checkCalls([
+        [`${path}.waits.worker`, client => client.waits({ limit: 50, kind: ["WORKER", "APPROVAL"] })],
+        [`${path}.waits.workerFinished`, client => client.waits({ limit: 50, kind: ["WORKER"] })],
+        [`${path}.continueWorker`, (client, body) => client.continueWorker({ runId: body.runId!, phaseId: body.phaseId!, toolCallId: body.toolCallId! })]
+      ]);
+      // A worker wait names no approval: the body is exactly the run, the phase and the tool call.
+      assert.deepEqual(Object.keys(sentBody(`${path}.continueWorker`)).sort(), ["phaseId", "runId", "toolCallId"], path);
+    }
+    // A harness's: lead with identity, plain without.
+    for (const path of ["lead", "plain"] as const) {
+      await checkCalls([
+        [`${path}.waits.harnessWorker`, client => client.waits({ limit: 50 })],
+        [`${path}.waits.harnessWorkerFinished`, client => client.waits({ limit: 50, kind: ["WORKER"] })],
+        [`${path}.continueHarnessWorker`, (client, body) => client.continueHarnessWorker(body.runId!)]
+      ]);
+      assert.deepEqual(Object.keys(sentBody(`${path}.continueHarnessWorker`)), ["runId"], path);
+    }
+  });
+
+  it("types each refused worker continuation: not finished yet, and stale", async () => {
+    type Invoke = (client: ReturnType<typeof createFoundryClient>, body: ReturnType<typeof sentBody>) => Promise<unknown>;
+    const agent: Invoke = (client, body) => client.continueWorker({ runId: body.runId!, phaseId: body.phaseId!, toolCallId: body.toolCallId! });
+    const harness: Invoke = (client, body) => client.continueHarnessWorker(body.runId!);
+    const cases: readonly (readonly [string, number, string, string, Invoke])[] = [
+      ["secured.continueWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.agent.resume", agent],
+      ["open.continueWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.agent.resume", agent],
+      ["secured.continueWorker.stale", 409, "WAIT_ALREADY_RESOLVED", "foundry.agent.resume", agent],
+      ["open.continueWorker.stale", 409, "WAIT_ALREADY_RESOLVED", "foundry.agent.resume", agent],
+      ["lead.continueHarnessWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.harness.resume", harness],
+      ["plain.continueHarnessWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.harness.resume", harness],
+      // A harness that no longer waits has no wait to continue.
+      ["lead.continueHarnessWorker.stale", 404, "WAIT_NOT_FOUND", "foundry.harness.resume", harness],
+      ["plain.continueHarnessWorker.stale", 404, "WAIT_NOT_FOUND", "foundry.harness.resume", harness]
+    ];
+    for (const [name, status, code, permission, invoke] of cases) {
+      const { client } = client2(name);
+      await assert.rejects(invoke(client, sentBody(name)), (error: unknown) => {
+        assert.ok(error instanceof FoundryApiError, name);
+        assert.equal(error.status, status, name);
+        assert.equal(error.code, code, name);
+        assert.equal(error.reason, (recorded(`slice2:${name}`).body as { error: string }).error, name);
+        assert.equal(error.permission, permission, name);
+        return true;
+      });
+    }
+  });
+
+  it("decodes the drill-down identifiers of stored events: a task's agent run, and a supervisor's worker", async () => {
+    for (const path of ["secured", "open"] as const) {
+      const { client: compositions } = client2(`${path}.compositionHistory.supervised`);
+      const composition = await compositions.compositionHistory(runIdOf(`slice2:${path}.compositionHistory.supervised`), { limit: 200 });
+      assert.ok(isEventHistory(composition) && composition.run !== null, path);
+      const task = composition.run.tasks[0]!;
+      const started = composition.events.find(event => event.type === "TASK_CHANGED" && event.data.transition === "COMPOSITION_TASK_STARTED");
+      assert.equal(started?.data.childRunId, task.childRunId, `${path}: the task's events and its run summary name the same agent run`);
+      assert.equal(started?.data.activationId, task.activationId, path);
+
+      const { client: agents } = client2(`${path}.agentHistory.supervisorContinued`);
+      const supervisor = await agents.agentHistory(runIdOf(`slice2:${path}.agentHistory.supervisorContinued`), { limit: 200 });
+      assert.ok(isEventHistory(supervisor), path);
+      const delegations = supervisor.events.filter(event => event.type === "DELEGATION_CHANGED");
+      // Started, completed waiting on its worker, then adopted by continue-worker: started and completed again, one worker run.
+      assert.deepEqual(delegations.map(event => [event.data.status, event.data.outcome ?? null]),
+        [["STARTED", null], ["COMPLETED", "WAITING"], ["STARTED", null], ["COMPLETED", "SUCCEEDED"]], path);
+      assert.equal(new Set(delegations.map(event => event.data.childRunId)).size, 1, path);
+      assert.ok(delegations.every(event => event.data.workerRef === "approval-agent@1.0.0"), path);
     }
   });
 
@@ -450,7 +538,10 @@ describe("durable views (wave 2)", () => {
 
   it("names the permissions Foundry checks underneath a route, and only for the routes that have them", () => {
     assert.deepEqual(permissionsUnderneath("/management/harness/continue-tool"), ["foundry.agent.resume"]);
-    for (const route of ["/management/agents/continue-tool", "/management/harness/resume", "/compositions/resume", "/nowhere"]) {
+    // A harness's worker continuation runs the agent worker continuation, which Foundry checks with the same permission.
+    assert.deepEqual(permissionsUnderneath("/management/harness/continue-worker"), ["foundry.agent.resume"]);
+    for (const route of ["/management/agents/continue-tool", "/management/agents/continue-worker", "/management/harness/resume",
+      "/compositions/resume", "/nowhere"]) {
       assert.deepEqual(permissionsUnderneath(route), [], route);
     }
     // A refusal of the harness continuation (derived: Foundry's 403 envelope, which says only "operation is not permitted").
@@ -468,10 +559,70 @@ describe("durable views (wave 2)", () => {
     // A slice-1 Foundry lists no waits.
     assert.ok(!servesWaits(recorded("secured.profile").body as FoundryProfile));
   });
+
+  it("offers the WORKER filter only to a Foundry that runs supervisors, which would otherwise refuse the kind", () => {
+    for (const name of ["slice2:secured.profile", "slice2:open.profile", "slice2:plain.profile", "slice2:lead.profile"]) {
+      assert.deepEqual(servedWaitKinds(recorded(name).body as FoundryProfile), FOUNDRY_WAIT_KINDS, name);
+    }
+    for (const name of ["slice4:secured.profile", "slice4:open.profile"]) {
+      const kinds = servedWaitKinds(recorded(name).body as FoundryProfile);
+      assert.ok(!kinds.includes("WORKER"), name);
+      assert.equal(kinds.length, FOUNDRY_WAIT_KINDS.length - 1, name);
+    }
+  });
+});
+
+describe("supervisors (wave 5)", () => {
+  /** A client over one recorded slice-5 answer, on the recording's identity path. */
+  function client5(name: string) {
+    const replayed = replay(`slice5:${name}`);
+    return createFoundryClient({ baseUrl: "https://foundry.test", fetch: replayed.fetch, tenantId: "tenant-air", userId: "operator",
+      ...(name.startsWith("secured.") ? { getAccessToken: async () => "token-1" } : {}) });
+  }
+
+  it("decodes a task's agent run, an agent tool's worker run and a worker wait, on both identity paths", async () => {
+    for (const path of ["secured", "open"] as const) {
+      const composition = await client5(`${path}.history.supervised`).compositionHistory(runIdOf(`slice5:${path}.history.supervised`), { limit: 200 });
+      // Wave 5's recordings are CHECKPOINT histories, whose run summary is always read.
+      const run = composition.run;
+      assert.ok(run !== null, path);
+      const task = run.tasks[0]!;
+      assert.equal(task.taskId, "supervise", path);
+      assert.ok(task.childRunId && task.activationId?.startsWith(`${run.runId}/a`), path);
+
+      const supervisor = await client5(`${path}.agentHistory.supervisor`).agentHistory(task.childRunId, { limit: 200 });
+      assert.ok(supervisor.source === "CHECKPOINT", path);
+      const calls = supervisor.timeline.filter(entry => entry.type === "CALL" && entry.delegation !== undefined);
+      assert.equal(calls.length, 1, path);
+      const delegation = calls[0]!.type === "CALL" ? calls[0]!.delegation! : undefined;
+      assert.equal(delegation?.workerRef, "air-agent@1.0.0", path);
+      assert.ok(delegation?.activationId.startsWith(`${task.childRunId}/act/`), path);
+
+      const waiting = await client5(`${path}.agentRun.waitingSupervisor`).agentRun(runIdOf(`slice5:${path}.agentRun.waitingSupervisor`));
+      const wait = waiting.phases[0]!.toolWait!;
+      assert.ok(isWorkerWait(wait), path);
+      assert.equal(wait.toolName, "agent:desk-checker@1.0.0", path);
+      assert.equal(wait.approvalId, null, path);
+      const worker = await client5(`${path}.agentRun.waitingWorker`).agentRun(wait.childRunId!);
+      assert.equal(worker.phases[0]!.toolWait!.waitKind, "APPROVAL", path);
+      assert.ok(!isWorkerWait(worker.phases[0]!.toolWait!), path);
+    }
+  });
+
+  it("knows a Foundry runs supervisors from its continue-worker route (slice 5), and one before it does not", () => {
+    for (const name of ["slice5:secured.profile", "slice5:open.profile"]) assert.ok(servesSupervisors(recorded(name).body as FoundryProfile), name);
+    for (const name of ["slice4:secured.profile", "slice4:open.profile"]) assert.ok(!servesSupervisors(recorded(name).body as FoundryProfile), name);
+  });
+
+  it("reads a tool wait recorded before slice 5, which has no waitKind, as an approval", async () => {
+    const run = recorded("secured.agentRun").body as { phases: { toolWait: unknown }[] };
+    assert.ok(run.phases.every(phase => phase.toolWait === null || !isWorkerWait(phase.toolWait as never)));
+    assert.ok(!isWorkerWait({ toolCallId: "c", approvalId: "a", toolName: "t" }));
+  });
 });
 
 describe("route table", () => {
-  it("matches Foundry's served OpenAPI (slice 2 with the EVENTS history's run): every method, path and permission", () => {
+  it("matches Foundry's served OpenAPI (Foundry master: slices 2 to 5, the EVENTS history's run): every method, path and permission", () => {
     const openapi = recorded("slice2:secured.openapi").body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
     for (const [name, operation] of Object.entries(FOUNDRY_OPERATIONS)) {
       const documented = openapi.paths[operation.path]?.[operation.method.toLowerCase()];

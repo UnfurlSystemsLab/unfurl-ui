@@ -10,7 +10,7 @@ import {
   type FoundryCompositionSummary,
   type FoundryProfile
 } from "@unfurl/foundry-client";
-import { OFFERED_PATTERNS } from "../compositionDraft.js";
+import { offeredPatterns } from "../compositionDraft.js";
 import { useFoundrySession } from "../FoundryContext.js";
 import { useLoad, type Loaded } from "../hooks.js";
 import { FailureNotice } from "../parts.js";
@@ -71,7 +71,7 @@ export function ConfiguratorHome() {
 
 /**
  * The compositions section (LLD 11.1): the tenant's compositions as Foundry lists them, with their source and pattern, and
- * "New composition" of each offered pattern when composition authoring is served (its read-only reason when not). A Foundry
+ * "New composition" of each pattern offered on this Foundry (LLD 12.1) when composition authoring is served (its read-only reason when not). A Foundry
  * whose profile has no composition route says so. A Foundry that serves composition views but not their listing (before its
  * slice 4), or whose profile cannot be read, offers opening a composition by its exact reference.
  */
@@ -85,7 +85,7 @@ function CompositionsSection({ profile }: { readonly profile: Loaded<FoundryProf
       {profile.state === "failed" && <FailureNotice error={profile.error} action="Whether this Foundry serves compositions could not be read" />}
       {profile.state === "loaded" && !views && <p>This Foundry does not serve compositions: composition.run is not in its profile.</p>}
       {profile.state === "loaded" && views && (servesCompositionAuthoring(profile.value)
-        ? <p className="foundry-actions">{OFFERED_PATTERNS.map(pattern => <Link key={pattern} to={newCompositionPath(pattern)}>New {pattern} composition</Link>)}</p>
+        ? <p className="foundry-actions">{offeredPatterns(profile.value).map(pattern => <Link key={pattern} to={newCompositionPath(pattern)}>New {pattern} composition</Link>)}</p>
         : <p className="foundry-note" role="note">{COMPOSITION_READ_ONLY_REASON}</p>)}
       {profile.state === "loaded" && views && (servesCompositionListing(profile.value)
         ? <CompositionList load={() => client.listCompositions()} tenantId={tenantId} />

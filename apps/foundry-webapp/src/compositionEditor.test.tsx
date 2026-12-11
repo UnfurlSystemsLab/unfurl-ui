@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { act, type ReactTestRenderer } from "react-test-renderer";
 import type { FoundryCompositionRequest, FoundryCompositionSource } from "@unfurl/foundry-client";
 import { compositionTargets } from "./CompositionEditor.js";
-import { newCompositionRequest } from "./compositionDraft.js";
+import { BASE_PATTERNS, newCompositionRequest } from "./compositionDraft.js";
 import { COMPOSITION_DRAFTS, draftSlotKey, newCompositionSlot } from "./draftStore.js";
 import { runPath } from "./paths.js";
 import { COMPOSITION_READ_ONLY_REASON, patternNotOfferedReason } from "./screens/CompositionEditorScreen.js";
@@ -234,9 +234,9 @@ describe("composition editor: read-only reasons, patterns and sources", () => {
     await act(async () => { view.unmount(); });
   });
 
-  it("does not edit a pattern Foundry cannot run yet, and offers the ones it can", async () => {
+  it("does not edit SUPERVISOR on a Foundry before slice 5, and offers the patterns it runs", async () => {
     const { view } = await openAt("slice4:secured", "/configurator/compositions/new?pattern=SUPERVISOR");
-    assert.match(textOf(view), new RegExp(patternNotOfferedReason("SUPERVISOR").replace(/[.()]/g, "\\$&")));
+    assert.match(textOf(view), new RegExp(patternNotOfferedReason("SUPERVISOR", BASE_PATTERNS).replace(/[.()]/g, "\\$&")));
     assert.ok(view.root.findAll(node => node.props.to === "/configurator/compositions/new?pattern=ROUTER").length > 0);
     assert.equal(view.root.findAll(node => node.props["data-pointer"] === "/definition/id").length, 0);
     await act(async () => { view.unmount(); });

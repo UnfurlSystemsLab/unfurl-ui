@@ -5,7 +5,7 @@ import { loopLayout, patternLayout } from "@unfurl/graph-layout";
 import { HISTORY_PAGE_SIZE, MAX_HISTORY_PAGES, pollDelayMs, readWholeHistory } from "./history.js";
 import { agentPath, editCompositionPath, newCompositionPath, phasePath, runPath } from "./paths.js";
 import { recordedBody } from "./testSupport.js";
-import { FALLBACK_EDGE_LABEL, ROUTING_REFUSALS, compositionFlow, fallbackOf, limitText, routerOutcome, loopFlow, phaseGraphFlow, runOverlay, stageLabel, unavailableStages, unconfiguredStages, wrapText } from "./views.js";
+import { DELEGATION_EDGE_LABEL, FALLBACK_EDGE_LABEL, ROUTING_REFUSALS, compositionFlow, fallbackOf, limitText, routerOutcome, loopFlow, phaseGraphFlow, runOverlay, stageLabel, unavailableStages, unconfiguredStages, workerOfTool, wrapText } from "./views.js";
 
 describe("view builders over recorded Foundry views", () => {
   it("turns the recorded loop into loop shape version 1's stages and labelled back edges", () => {
@@ -85,13 +85,36 @@ describe("view builders over recorded Foundry views", () => {
     const overlay = runOverlay([
       { id: "a", status: "COMPLETED", errorCode: null },
       { id: "b", status: "FAILED", errorCode: "MODEL_TIMEOUT" },
-      { id: "c", status: "WAITING", errorCode: null, toolWait: { toolName: "deploy", approvalId: "ap-1" } },
-      { id: "d", status: "PENDING", errorCode: null }
+      { id: "c", status: "WAITING", errorCode: null, toolWait: { toolCallId: "call-1", toolName: "deploy", approvalId: "ap-1" } },
+      { id: "d", status: "PENDING", errorCode: null },
+      { id: "e", status: "WAITING", errorCode: null,
+        toolWait: { toolCallId: "call-2", toolName: "agent:writer@1.0.0", approvalId: null, waitKind: "WORKER", childRunId: "run-w" } }
     ]);
     assert.deepEqual(overlay.get("a"), { status: "completed" });
     assert.deepEqual(overlay.get("b"), { status: "failed", note: "MODEL_TIMEOUT" });
     assert.deepEqual(overlay.get("c"), { status: "waiting", note: "waits for approval ap-1 of deploy" });
     assert.equal(overlay.has("d"), false);
+    assert.deepEqual(overlay.get("e"), { status: "waiting", note: "waits for worker run run-w" });
+    assert.equal(workerOfTool("agent:writer@1.0.0"), "writer@1.0.0");
+  });
+
+  it("adds a supervisor's workers as WORKER nodes with fresh ids and labelled delegation edges (LLD 12.5)", () => {
+    const view: FoundryCompositionView = { ref: "desk@1.0.0", digest: "d", source: "created", pattern: "SUPERVISOR",
+      tasks: [{ id: "worker:writer@1.0.0", agentRef: "lead@1.0.0" }], edges: [], routing: null, handoff: null,
+      workers: [{ supervisorTaskId: "worker:writer@1.0.0", agentRef: "writer@1.0.0" }, { supervisorTaskId: "worker:writer@1.0.0", agentRef: "checker@1.0.0" }] };
+    const flow = compositionFlow(view);
+    assert.deepEqual(flow.nodes.map(node => [node.id, node.kind, node.label]), [
+      ["worker:writer@1.0.0", "TASK", "worker:writer@1.0.0"],
+      ["worker:writer@1.0.0#2", "WORKER", "writer@1.0.0"],
+      ["worker:checker@1.0.0", "WORKER", "checker@1.0.0"]
+    ]);
+    assert.deepEqual(flow.edges.map(edge => [edge.from, edge.to, edge.kind, edge.label]), [
+      ["worker:writer@1.0.0", "worker:writer@1.0.0#2", "DELEGATION", DELEGATION_EDGE_LABEL],
+      ["worker:writer@1.0.0", "worker:checker@1.0.0", "DELEGATION", DELEGATION_EDGE_LABEL]
+    ]);
+    assert.equal(flow.nodes[1]!.detail, "worker of worker:writer@1.0.0");
+    assert.equal(patternLayout("SUPERVISOR", flow).kind, "POSITIONED");
+    assert.deepEqual(compositionFlow({ ...view, pattern: "SINGLE" }).nodes.map(node => node.kind), ["TASK"], "only a SUPERVISOR draws workers");
   });
 
   it("wraps text at spaces, cuts long words, and ends a cut text with an ellipsis", () => {

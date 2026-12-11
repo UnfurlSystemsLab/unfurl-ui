@@ -1,16 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { FOUNDRY_WAIT_KINDS, FoundryApiError, MAX_APPROVALS_PAGE, permissionsUnderneath, type FoundryApproval, type FoundryHarnessGrant, type FoundryWait } from "@unfurl/foundry-client";
+import {
+  FOUNDRY_WAIT_KINDS,
+  FoundryApiError,
+  MAX_APPROVALS_PAGE,
+  permissionsUnderneath,
+  servedWaitKinds,
+  type FoundryApproval,
+  type FoundryHarnessGrant,
+  type FoundryWait
+} from "@unfurl/foundry-client";
 import { useFoundrySession } from "../FoundryContext.js";
+import { useLoad } from "../hooks.js";
 import { FailureNotice, When } from "../parts.js";
-import { CONFIGURATOR_PATH, runPath } from "../paths.js";
+import { CONFIGURATOR_PATH, agentPath, runPath } from "../paths.js";
 import { DecisionNotSentError, carryOutDecision, waitActions, type WaitAction } from "../waitResolutions.js";
 
 /** The page size the waits screen reads (Foundry serves up to 200). */
 export const WAITS_PAGE_SIZE = 50;
 
-/** The words above the list when a decision met a wait someone else had already resolved (LLD 13.4). */
+/**
+ * The words above the list when a decision met a wait someone else had already resolved (LLD 13.4): `409
+ * WAIT_ALREADY_RESOLVED`, `404 WAIT_NOT_FOUND` (a harness no longer waiting), or `409 CONFLICT` from approvals/resolve.
+ */
 export const ALREADY_RESOLVED = "Someone else resolved this wait first.";
+
+/** The words above the list when a supervisor was continued before its worker finished (`409 WORKER_NOT_FINISHED`, LLD 13.4). */
+export const WORKER_NOT_FINISHED_TEXT = "The worker run has not finished, so its supervisor cannot be continued yet.";
+
+/** The words on a worker wait while its worker runs or waits, so Foundry offers only CANCEL (LLD 13.4). */
+export const WORKER_FIRST = "The worker run has its own wait, listed separately: resolve that first. Once the worker finishes, this wait offers CONTINUE.";
 
 /** The words on a wait whose takeover Foundry could not write (`409 FENCE_UNAVAILABLE`, LLD 13.4). */
 export const FENCE_UNAVAILABLE_TEXT = "Foundry could not write the takeover (FENCE_UNAVAILABLE), so nothing changed and the wait is still open. Try RETAKE again later.";
@@ -27,13 +46,24 @@ export function failureAction(error: unknown): string {
 
 /** The summary identifiers in the order the screen shows them; any other identifier Foundry gives follows, by its name. */
 const SUMMARY_ORDER = ["agentRef", "compositionRef", "phaseId", "toolName", "toolCallId", "approvalId", "taskId", "taskIds", "childRunId",
-  "childStatus", "errorCode", "turn"];
+  "childStatus", "workerRef", "workerRunId", "workerStatus", "errorCode", "turn"];
 
 /** The readable name of each summary identifier. */
 const SUMMARY_NAMES: Readonly<Record<string, string>> = {
   agentRef: "agent", compositionRef: "composition", phaseId: "phase", toolName: "tool", toolCallId: "tool call", approvalId: "approval",
-  taskId: "task", taskIds: "tasks", childRunId: "child run", childStatus: "child status", errorCode: "error", turn: "turn"
+  taskId: "task", taskIds: "tasks", childRunId: "child run", childStatus: "child status", workerRef: "worker", workerRunId: "worker run",
+  workerStatus: "worker status", errorCode: "error", turn: "turn"
 };
+
+/**
+ * The worker run a `WORKER` wait waits on (Foundry LLD 9.2): an agent's is its `childRunId`; a harness's `childRunId` is its
+ * child supervisor, and the worker is `workerRunId`. Undefined for any other wait, or when Foundry did not list it.
+ */
+export function workerRunOf(wait: FoundryWait): string | undefined {
+  if (wait.kind !== "WORKER") return undefined;
+  const value = wait.summary[wait.runKind === "HARNESS" ? "workerRunId" : "childRunId"];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
 
 /** The list as read so far: its items, the next page's cursor, and a failure of the last read. */
 type ListState = {
@@ -48,13 +78,17 @@ type ListState = {
 type ItemMessage = { readonly kind: "fence"; readonly reason: string | undefined } | { readonly kind: "failed"; readonly error: unknown };
 
 /**
- * The Console's waits screen (LLD 13.4): every open wait of the tenant, filtered by kind, each with exactly the decisions
- * Foundry lists for it now, carried out on the route Foundry names (Strategy: `waitResolutions`). A decision that succeeds,
- * or meets a wait someone else resolved, reads the list again; one Foundry refuses stays on its item in Foundry's words.
- * Harness approval tokens are kept in this page's memory only.
+ * The Console's waits screen (LLD 13.4): every open wait of the tenant, filtered by the kinds this Foundry serves, each with
+ * exactly the decisions Foundry lists for it now, carried out on the route Foundry names (Strategy: `waitResolutions`). A
+ * decision that succeeds, or meets a wait someone else resolved or a worker not finished yet, reads the list again; one
+ * Foundry refuses stays on its item in Foundry's words. Harness approval tokens are kept in this page's memory only.
  */
 export function WaitsScreen() {
   const { client, tenantId } = useFoundrySession();
+  // The filter offers the kinds the profile says this Foundry serves; while it cannot be read, every kind, and Foundry's
+  // answer to the filter decides.
+  const profile = useLoad(`profile:${tenantId}`, () => client.profile());
+  const offeredKinds = profile.state === "loaded" ? servedWaitKinds(profile.value) : FOUNDRY_WAIT_KINDS;
   const [kinds, setKinds] = useState<readonly string[]>([]);
   const [generation, setGeneration] = useState(0);
   const [list, setList] = useState<ListState>({ state: "loading", items: [], nextCursor: null, loadingMore: false });
@@ -98,9 +132,13 @@ export function WaitsScreen() {
       setNotice(`${action.label} sent for the ${wait.kind} wait of run ${wait.runId}: ${outcome.subject} is now ${outcome.status}.`);
       setGeneration(value => value + 1);
     } catch (error) {
-      if (error instanceof FoundryApiError && error.status === 409
-          && (error.code === "WAIT_ALREADY_RESOLVED" || (error.operation === "resolveApproval" && error.code === "CONFLICT"))) {
+      if (error instanceof FoundryApiError && ((error.status === 409
+          && (error.code === "WAIT_ALREADY_RESOLVED" || (error.operation === "resolveApproval" && error.code === "CONFLICT")))
+          || (error.status === 404 && error.code === "WAIT_NOT_FOUND"))) {
         setNotice(ALREADY_RESOLVED);
+        setGeneration(value => value + 1);
+      } else if (error instanceof FoundryApiError && error.status === 409 && error.code === "WORKER_NOT_FINISHED") {
+        setNotice(WORKER_NOT_FINISHED_TEXT);
         setGeneration(value => value + 1);
       } else if (error instanceof FoundryApiError && error.status === 409 && error.code === "FENCE_UNAVAILABLE") {
         setMessages(previous => new Map(previous).set(wait.waitId, { kind: "fence", reason: error.reason }));
@@ -120,7 +158,7 @@ export function WaitsScreen() {
       </header>
       <fieldset className="foundry-panel foundry-wait-filter">
         <legend>Kinds (none chosen lists every kind)</legend>
-        {FOUNDRY_WAIT_KINDS.map(kind => (
+        {offeredKinds.map(kind => (
           <label key={kind}>
             <input type="checkbox" checked={kinds.includes(kind)}
               onChange={event => setKinds(previous => event.target.checked ? [...previous, kind] : previous.filter(item => item !== kind))} />
@@ -204,6 +242,11 @@ function WaitItem({ wait, busy, anyBusy, grants, message, onDecide }: {
       {actions.filter(action => action.unavailable !== undefined).map(action => (
         <p key={`unavailable:${action.decision}`} className="foundry-note" role="note">{action.decision}: {action.unavailable}</p>
       ))}
+      {wait.kind === "WORKER" && !wait.resolution.decisions.includes("CONTINUE") && (
+        <p className="foundry-note" role="note">{WORKER_FIRST}
+          {workerRunOf(wait) !== undefined && <> <Link to={runPath("agent", workerRunOf(wait) as string)}>Open the worker run</Link>.</>}
+        </p>
+      )}
       {actions.filter(action => action.note !== undefined).map(action => (
         <p key={`note:${action.decision}`} className="foundry-note">{action.decision}: {action.note}
           {typeof wait.summary.childRunId === "string" && <> <Link to={runPath("agent", wait.summary.childRunId)}>Open the child run</Link>.</>}
@@ -239,7 +282,10 @@ function WaitItem({ wait, busy, anyBusy, grants, message, onDecide }: {
   );
 }
 
-/** The wait's identifiers by name, in a stable order; never tool arguments or content (Foundry gives none here). */
+/**
+ * The wait's identifiers by name, in a stable order; never tool arguments or content (Foundry gives none here). Run
+ * identifiers link their agent run, and a worker's agent links its agent.
+ */
 function SummaryList({ wait }: { readonly wait: FoundryWait }) {
   const keys = [...SUMMARY_ORDER.filter(key => key in wait.summary), ...Object.keys(wait.summary).filter(key => !SUMMARY_ORDER.includes(key))];
   if (keys.length === 0) return null;
@@ -248,8 +294,10 @@ function SummaryList({ wait }: { readonly wait: FoundryWait }) {
       {keys.map(key => {
         const value = wait.summary[key];
         const shown = Array.isArray(value) ? value.join(", ") : typeof value === "string" ? value : JSON.stringify(value);
-        return <div key={key}><dt>{SUMMARY_NAMES[key] ?? key}</dt><dd>{key === "childRunId" && typeof value === "string"
-          ? <Link to={runPath("agent", value)}>{value}</Link> : shown}</dd></div>;
+        const linked = typeof value !== "string" || value === "" ? shown
+          : key === "childRunId" || key === "workerRunId" ? <Link to={runPath("agent", value)}>{value}</Link>
+          : key === "workerRef" ? <Link to={agentPath(value)}>{value}</Link> : shown;
+        return <div key={key}><dt>{SUMMARY_NAMES[key] ?? key}</dt><dd>{linked}</dd></div>;
       })}
     </dl>
   );

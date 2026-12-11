@@ -1,6 +1,8 @@
+import { Link } from "react-router-dom";
 import { foundryErrorMessage, instantToDate, type FoundryCheckpointHistory, type FoundryEventHistory, type FoundryHistory,
-  type FoundryInstant, type FoundryStageView } from "@unfurl/foundry-client";
-import { completenessSentence, eventDataText, reasonWords } from "./events.js";
+  type FoundryInstant, type FoundryStageView, type FoundryStoredEvent } from "@unfurl/foundry-client";
+import { completenessSentence, eventDataPairs, reasonWords } from "./events.js";
+import { agentPath, runPath } from "./paths.js";
 import { stageLabel } from "./views.js";
 
 /**
@@ -80,7 +82,10 @@ export function ExpiredHistoryNotice({ runStillShown }: { readonly runStillShown
   );
 }
 
-/** A stored-event history's events in position order: when, the position, the type and the allow-listed data as text. */
+/**
+ * A stored-event history's events in position order: when, the position, the type and the allow-listed data as `name value`
+ * pairs. A task's or worker's run (`childRunId`) links that agent run, and a worker (`workerRef`) its agent (LLD 13.5).
+ */
 export function EventsTable({ history }: { readonly history: Pick<FoundryEventHistory<unknown>, "events"> }) {
   return (
     <table className="foundry-table">
@@ -92,12 +97,21 @@ export function EventsTable({ history }: { readonly history: Pick<FoundryEventHi
             <td><When at={event.occurredAt} /></td>
             <td>{event.epoch}:{event.index}</td>
             <td>{event.type}</td>
-            <td>{eventDataText(event)}</td>
+            <td><EventData event={event} /></td>
           </tr>
         ))}
       </tbody>
     </table>
   );
+}
+
+/** One event's data pairs, separated by commas, with the identifiers that open a run or an agent linked. */
+function EventData({ event }: { readonly event: FoundryStoredEvent }) {
+  return <>{eventDataPairs(event).map((pair, index) => (
+    <span key={pair.key}>{index > 0 ? ", " : ""}{pair.key}{" "}
+      {pair.opens === "agent-run" ? <Link to={runPath("agent", pair.value)}>{pair.value}</Link>
+        : pair.opens === "agent" ? <Link to={agentPath(pair.value)}>{pair.value}</Link> : pair.value}</span>
+  ))}</>;
 }
 
 /**
@@ -153,7 +167,10 @@ export function CountersTable({ counters }: { readonly counters: FoundryCheckpoi
   );
 }
 
-/** The run's timeline in time order: checkpoints with their items' statuses, and external calls with their outcome. */
+/**
+ * The run's timeline in time order: checkpoints with their items' statuses, and external calls with their outcome. An agent
+ * tool's call whose worker started names the worker and links its run (LLD 12.6).
+ */
 export function TimelineTable({ history }: { readonly history: FoundryCheckpointHistory<unknown> }) {
   return (
     <table className="foundry-table">
@@ -175,7 +192,11 @@ export function TimelineTable({ history }: { readonly history: FoundryCheckpoint
             <td><When at={entry.at} /></td>
             <td>{entry.kind} call</td>
             <td>{entry.status}</td>
-            <td>{entry.bindingRef}{entry.failureCode ? ` (${entry.failureCode})` : ""}</td>
+            <td>
+              {entry.bindingRef}{entry.failureCode ? ` (${entry.failureCode})` : ""}
+              {entry.delegation && <>; worker <Link to={agentPath(entry.delegation.workerRef)}>{entry.delegation.workerRef}</Link>,
+                run <Link to={runPath("agent", entry.delegation.childRunId)}>{entry.delegation.childRunId}</Link></>}
+            </td>
           </tr>
         ))}
       </tbody>

@@ -1,34 +1,39 @@
 /**
  * Wave 2's tests (LLD-foundry-configurator-and-console 13.6): whole histories read in pages, what stored events say about a
  * run, the waits screen with every recorded wait and decision, and the run screens over stored-event and checkpoint
- * histories. Everything is replayed from Foundry built from slice 2 with the EVENTS history's run
+ * histories, with the worker waits and drill-down of Foundry's slice 5. Everything is replayed from Foundry master
  * (`foundry-slice2-recorded.json`), on both identity paths (`slice2:secured` with identity in the contract, `slice2:open`
- * without it) and on a Foundry without an event store (`slice2:plain`). A variant Foundry cannot be made to answer on demand
- * is derived from a recorded answer, and its test says so ("derived").
+ * without it), on a Foundry without an event store (`slice2:plain`, without identity) and on `slice2:lead` (identity, no
+ * event store); plain and lead run a supervisor as their default harness's agent. A variant Foundry cannot be made to answer
+ * on demand is derived from a recorded answer, and its test says so ("derived").
  */
 import { afterEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { createFoundryClient, type FoundryAgentRunSummary, type FoundryCompositionRunSummary, type FoundryEventHistory, type FoundryHarnessGrant,
   type FoundryHistory, type FoundryWait, type FoundryWaitPage } from "@unfurl/foundry-client";
-import { eventActivity, stageMarks } from "./events.js";
+import { eventActivity, stageMarks, workersFromEvents } from "./events.js";
 import { readHistoryOrExpiry, readWholeHistory } from "./history.js";
-import { WAITS_PATH, runPath } from "./paths.js";
-import { ALREADY_RESOLVED, FENCE_UNAVAILABLE_TEXT, WAITS_PAGE_SIZE } from "./screens/WaitsScreen.js";
+import { WAITS_PATH, agentPath, runPath } from "./paths.js";
+import { WORKER_WAIT_ENDS } from "./screens/AgentRunScreen.js";
+import { ALREADY_RESOLVED, FENCE_UNAVAILABLE_TEXT, WAITS_PAGE_SIZE, WORKER_FIRST, WORKER_NOT_FINISHED_TEXT } from "./screens/WaitsScreen.js";
 import { GRANT_ELSEWHERE, UNKNOWN_OUTCOME_WARNING } from "./waitResolutions.js";
 import {
   TENANT,
   USER,
   answer,
+  linksIn,
   openAt,
   recorded,
   recordedBody,
   recordedNames,
   recordedRunId,
+  region,
   replayFoundry,
   settle,
   textIn,
   textOf,
+  type RecordedDeployment,
   type Replay,
   type ReplayAnswer
 } from "./testSupport.js";
@@ -117,6 +122,33 @@ function expectedButtons(wait: FoundryWait): string[] {
   return [...wait.resolution.decisions];
 }
 
+/** The routes whose permission Foundry also checks underneath (LLD 13.2): a harness's tool and worker continuations. */
+const CHECKED_UNDERNEATH = ["/management/harness/continue-tool", "/management/harness/continue-worker"];
+
+/**
+ * Every recorded waits list of a deployment, shown as Foundry listed it: each item offers exactly its decisions, names its
+ * route and permissions, and says why a harness approval granted elsewhere cannot be resumed here.
+ */
+async function checkEveryList(path: RecordedDeployment): Promise<void> {
+  const lists = recordedNames(`${path}.waits`);
+  assert.ok(lists.length >= 3, `${path}: the recordings hold the waits lists`);
+  for (const list of lists) {
+    const { view } = await openAt(path, WAITS_PATH, { [WAITS_READ]: answer(list) });
+    const waits = waitsOf(list);
+    if (waits.length === 0) assert.match(textOf(view), /No wait is open\./, list);
+    for (const wait of waits) {
+      const item = itemOf(view, wait);
+      assert.deepEqual(decisionButtons(item), expectedButtons(wait), `${list}: ${wait.kind} at ${wait.resolution.route}`);
+      const also = CHECKED_UNDERNEATH.includes(wait.resolution.route) ? ", and foundry.agent.resume, which Foundry also checks" : "";
+      assert.ok(textIn(item).includes(`Resolved at ${wait.resolution.route}, with the ${wait.resolution.permission} permission${also}.`), list);
+      if (wait.resolution.route === "/management/harness/resume" && wait.kind === "APPROVAL") {
+        assert.ok(textIn(item).includes(`RESUME: ${GRANT_ELSEWHERE}`), list);
+      }
+    }
+    await act(async () => { view.unmount(); });
+  }
+}
+
 /** A derived wait: a recorded one with another kind, route and decisions, for what Foundry cannot be made to list. */
 function derivedWait(from: FoundryWait, change: Partial<Pick<FoundryWait, "kind" | "runKind" | "summary">> & { readonly route: string; readonly decisions: string[] }): FoundryWait {
   return { ...from, ...change, waitId: `${from.waitId}:derived`, resolution: { route: change.route, permission: from.resolution.permission, decisions: change.decisions } };
@@ -166,6 +198,24 @@ describe("history reading (LLD 13.3)", () => {
   });
 });
 
+describe("a supervisor's workers from stored events (LLD 13.5)", () => {
+  it("keeps one row per worker run, with its latest status and when it first started", () => {
+    const events = recordedBody<FoundryEventHistory<unknown>>("slice2:secured.agentHistory.supervisorContinued").events;
+    const delegations = events.filter(event => event.type === "DELEGATION_CHANGED");
+    assert.equal(delegations.length, 4, "started, completed waiting, then adopted: started and completed again");
+    assert.deepEqual(workersFromEvents(events), [{ workerRef: "approval-agent@1.0.0", childRunId: delegations[0]!.data.childRunId,
+      status: "COMPLETED (SUCCEEDED)", at: delegations[0]!.occurredAt }]);
+  });
+
+  it("names a failed worker's failure code, and makes no row of an event without its worker (both derived)", () => {
+    const [started, completed] = recordedBody<FoundryEventHistory<unknown>>("slice2:open.agentHistory.supervisor").events
+      .filter(event => event.type === "DELEGATION_CHANGED");
+    const failed = { ...completed!, data: { ...completed!.data, outcome: "FAILED", failureCode: "WORKER_FAILED" } };
+    const anonymous = { ...started!, id: "derived", data: { status: "STARTED" } };
+    assert.deepEqual(workersFromEvents([started!, failed, anonymous]).map(row => row.status), ["COMPLETED (FAILED): WORKER_FAILED"]);
+  });
+});
+
 describe("event activity (LLD 13.5)", () => {
   const events = (name: string) => recordedBody<FoundryEventHistory<FoundryAgentRunSummary>>(name).events;
 
@@ -202,23 +252,68 @@ for (const path of PATHS) {
 
   describe(`waits screen (LLD 13.4, ${path})`, () => {
     it("offers exactly the decisions Foundry listed, at each route with its permissions, for every recorded list", async () => {
-      const lists = recordedNames(`${path}.waits.`);
-      assert.ok(lists.length >= 10, "the recordings hold the waits lists");
-      for (const list of lists) {
-        const { view } = await openAt(path, WAITS_PATH, { [WAITS_READ]: answer(list) });
-        const waits = waitsOf(list);
-        if (waits.length === 0) assert.match(textOf(view), /No wait is open\./, list);
-        for (const wait of waits) {
-          const item = itemOf(view, wait);
-          assert.deepEqual(decisionButtons(item), expectedButtons(wait), `${list}: ${wait.kind} at ${wait.resolution.route}`);
-          const also = wait.resolution.route === "/management/harness/continue-tool" ? ", and foundry.agent.resume, which Foundry also checks" : "";
-          assert.ok(textIn(item).includes(`Resolved at ${wait.resolution.route}, with the ${wait.resolution.permission} permission${also}.`), list);
-          if (wait.resolution.route === "/management/harness/resume" && wait.kind === "APPROVAL") {
-            assert.ok(textIn(item).includes(`RESUME: ${GRANT_ELSEWHERE}`), list);
-          }
-        }
-        await act(async () => { view.unmount(); });
-      }
+      assert.ok(recordedNames(`${path}.waits.`).length >= 10, "the recordings hold the waits lists");
+      await checkEveryList(path);
+    });
+
+    it("lists a supervisor's WORKER wait with only CANCEL while its worker waits, the worker linked, and the worker's own approval beside it", async () => {
+      const list = name("waits.worker");
+      const worker = waitIn(list, "WORKER");
+      const workerRun = String(worker.summary.childRunId);
+      const { view } = await openAt(path, WAITS_PATH, { [WAITS_READ]: answer(list) });
+      const item = itemOf(view, worker);
+      assert.deepEqual(decisionButtons(item), ["CANCEL"]);
+      assert.ok(textIn(item).includes(WORKER_FIRST));
+      assert.ok(textIn(item).includes("worker status WAITING"));
+      assert.ok(linksIn(item).includes(runPath("agent", workerRun)), "the worker run is linked");
+      assert.ok(linksIn(item).includes(agentPath(String(worker.summary.workerRef))), "the worker agent is linked");
+      assert.ok(linksIn(item).includes(runPath("agent", worker.runId)), "the supervisor run is linked");
+      // The worker's own wait is listed beside it, on the worker's own routes: resolved first.
+      const own = waitsOf(list).filter(wait => wait.kind === "APPROVAL" && wait.runId === workerRun);
+      assert.equal(own.length, 1);
+      assert.deepEqual(decisionButtons(itemOf(view, own[0]!)), ["APPROVE", "DENY"]);
+      await act(async () => { view.unmount(); });
+    });
+
+    it("continues the supervisor at agents/continue-worker once its worker finished; not finished yet or stale, it reads the list again", async () => {
+      const list = name("waits.workerFinished");
+      const worker = waitIn(list, "WORKER");
+      const { view, replay } = await openAt(path, WAITS_PATH, {
+        [WAITS_READ]: answer(list),
+        // Derived order: the list says the worker finished, Foundry then answers as it did before it had (409 WORKER_NOT_FINISHED).
+        "POST /management/agents/continue-worker": inTurn(name("continueWorker.notFinished"), name("continueWorker"), name("continueWorker.stale"))
+      });
+      const item = itemOf(view, worker);
+      assert.deepEqual(decisionButtons(item), ["CONTINUE"]);
+      assert.ok(!textIn(item).includes(WORKER_FIRST), "a finished worker needs nothing first");
+      assert.ok(textIn(item).includes("worker status COMPLETED"));
+      await press(buttonIn(itemOf(view, worker), "CONTINUE"));
+      assert.ok(textOf(view).includes(WORKER_NOT_FINISHED_TEXT));
+      assert.equal(waitReads(replay), 2);
+      await press(buttonIn(itemOf(view, worker), "CONTINUE"));
+      assert.ok(textOf(view).includes(`CONTINUE sent for the WORKER wait of run ${worker.runId}: run ${worker.runId} is now COMPLETED.`));
+      assert.equal(waitReads(replay), 3);
+      await press(buttonIn(itemOf(view, worker), "CONTINUE"));
+      assert.ok(textOf(view).includes(ALREADY_RESOLVED));
+      assert.equal(waitReads(replay), 4);
+      // Every attempt sent the body Foundry was sent: the run, the phase and the tool call, no approval.
+      const expected = recordedRequest(name("continueWorker"));
+      assert.deepEqual(posted(replay, "/management/agents/continue-worker"), [expected, expected, expected]);
+      assert.deepEqual(Object.keys(expected).sort(), ["phaseId", "runId", "toolCallId"]);
+      await act(async () => { view.unmount(); });
+    });
+
+    it("offers the WORKER filter, since this Foundry runs supervisors, and sends it", async () => {
+      const { view, replay } = await openAt(path, WAITS_PATH, {
+        [WAITS_READ]: answer(name("waits.worker")),
+        [`${WAITS_READ}&kind=WORKER`]: answer(name("waits.workerFinished"))
+      });
+      const box = view.root.find(node => node.type === "label" && textIn(node).trim() === "WORKER").findByType("input");
+      await act(async () => { box.props.onChange({ target: { checked: true } }); });
+      await settle();
+      assert.ok(replay.sent.some(call => call.url.endsWith("/management/waits?limit=50&kind=WORKER")));
+      assert.deepEqual(decisionButtons(itemOf(view, waitIn(name("waits.workerFinished"), "WORKER"))), ["CONTINUE"]);
+      await act(async () => { view.unmount(); });
     });
 
     it("records APPROVE at approvals/resolve, reads the list again and offers CONTINUE, which runs the tool", async () => {
@@ -612,11 +707,130 @@ for (const path of PATHS) {
       // Each activation's task events name its child run (Foundry LLD 6.3), shown as text in the events table.
       const started = recordedHistory.events.filter(event => event.type === "TASK_CHANGED" && event.data.transition === "COMPOSITION_TASK_STARTED");
       assert.equal(started.length, 2, "the first dispatch and the retry each start the task");
-      for (const event of started) assert.ok(text.includes(`childRunId ${String(event.data.childRunId)}`), String(event.data.childRunId));
+      // Each opens its activation's agent run from the events table (drill-down, LLD 13.5).
+      const events = view.root.find(node => node.type === "table" && textIn(node).trim().startsWith("Events"));
+      for (const event of started) {
+        assert.ok(text.includes(`childRunId ${String(event.data.childRunId)}`), String(event.data.childRunId));
+        assert.ok(linksIn(events).includes(runPath("agent", String(event.data.childRunId))), String(event.data.childRunId));
+      }
+      await act(async () => { view.unmount(); });
+    });
+
+    it("follows a supervisor composition run down from stored events: its task's agent run, then that run's worker", async () => {
+      const composition = recordedBody<FoundryEventHistory<FoundryCompositionRunSummary>>(name("compositionHistory.supervised"));
+      assert.ok(composition.run !== null);
+      const lead = composition.run.tasks[0]!.childRunId!;
+      const compositionView = await openAt(path, runPath("composition", composition.run.runId));
+      const canvas = region(compositionView.view, "Canvas");
+      assert.ok(linksIn(canvas).includes(runPath("agent", lead)), "the task opens its agent run");
+      assert.ok(textOf(compositionView.view).includes("History from stored events. Every event of this run is stored."));
+      await act(async () => { compositionView.view.unmount(); });
+
+      const supervisor = recordedBody<FoundryEventHistory<FoundryAgentRunSummary>>(name("agentHistory.supervisor"));
+      const delegation = supervisor.events.find(event => event.type === "DELEGATION_CHANGED")!;
+      const workerRun = String(delegation.data.childRunId);
+      const { view } = await openAt(path, runPath("agent", lead));
+      const workers = region(view, "Workers");
+      assert.deepEqual(linksIn(workers), [agentPath("air-agent@1.0.0"), runPath("agent", workerRun)]);
+      assert.ok(textIn(workers).includes("COMPLETED (SUCCEEDED)"));
+      const events = view.root.find(node => node.type === "table" && textIn(node).trim().startsWith("Events"));
+      assert.ok(linksIn(events).includes(runPath("agent", workerRun)), "the events link the worker run");
+      assert.ok(linksIn(events).includes(agentPath("air-agent@1.0.0")), "and the worker agent");
+      assert.equal(view.root.findAll(node => node.props["aria-label"] === "Worker wait").length, 0, "a finished supervisor waits on nothing");
+      await act(async () => { view.unmount(); });
+
+      const worker = await openAt(path, runPath("agent", workerRun));
+      assert.match(textOf(worker.view), /Status: COMPLETED/);
+      assert.ok(linksIn(region(worker.view, "Run")).includes(agentPath("air-agent@1.0.0")));
+      await act(async () => { worker.view.unmount(); });
+    });
+
+    it("shows a supervisor waiting on its worker from stored events, then the adopted worker as one row once continued", async () => {
+      mock.timers.enable({ apis: ["setTimeout"] });
+      const runId = recordedRunId(name("agentRun.waitingSupervisor"));
+      const waiting = await openAt(path, runPath("agent", runId));
+      const panel = region(waiting.view, "Worker wait");
+      const workerRun = String(waitIn(name("waits.worker"), "WORKER").summary.childRunId);
+      assert.ok(linksIn(panel).includes(runPath("agent", workerRun)));
+      assert.ok(textIn(panel).includes(WORKER_WAIT_ENDS));
+      assert.ok(linksIn(panel).includes(WAITS_PATH));
+      assert.deepEqual(linksIn(region(waiting.view, "Workers")), [agentPath("approval-agent@1.0.0"), runPath("agent", workerRun)]);
+      assert.ok(textIn(region(waiting.view, "Workers")).includes("COMPLETED (WAITING)"));
+      await act(async () => { waiting.view.unmount(); });
+
+      const continued = await openAt(path, runPath("agent", runId), {
+        [`GET /management/agents/runs/${runId}`]: answer(name("agentRun.supervisorContinued")),
+        [`GET /management/agents/runs/${runId}/events?limit=200`]: answer(name("agentHistory.supervisorContinued"))
+      });
+      const workers = region(continued.view, "Workers");
+      assert.equal(workers.findAll(node => node.type === "tr").length, 2, "a heading and one worker row");
+      assert.ok(textIn(workers).includes("COMPLETED (SUCCEEDED)"));
+      assert.equal(continued.view.root.findAll(node => node.props["aria-label"] === "Worker wait").length, 0);
+      await act(async () => { continued.view.unmount(); });
+    });
+  });
+}
+
+for (const path of ["slice2:lead", "slice2:plain"] as const) {
+  describe(`harness worker waits (LLD 13.4, ${path})`, () => {
+    const name = (rest: string) => `${path}.${rest}`;
+
+    it("offers exactly the decisions Foundry listed, at each route with its permissions, for every recorded list", async () => {
+      await checkEveryList(path);
+    });
+
+    it("lists a harness whose child supervisor waits on its worker with only CANCEL at harness/cancel, and both runs linked", async () => {
+      const list = name("waits.harnessWorker");
+      const wait = waitIn(list, "WORKER");
+      assert.equal(wait.runKind, "HARNESS");
+      const { view } = await openAt(path, WAITS_PATH, { [WAITS_READ]: answer(list) });
+      const item = itemOf(view, wait);
+      assert.deepEqual(decisionButtons(item), ["CANCEL"]);
+      assert.ok(textIn(item).includes("Resolved at /management/harness/cancel"));
+      assert.ok(textIn(item).includes(WORKER_FIRST));
+      const links = linksIn(item);
+      assert.ok(links.includes(runPath("agent", String(wait.summary.childRunId))), "the child supervisor's run");
+      assert.ok(links.includes(runPath("agent", String(wait.summary.workerRunId))), "the worker's run");
+      assert.ok(links.includes(agentPath(String(wait.summary.workerRef))), "the worker agent");
+      // The worker's own approval is listed as the worker's, an ordinary agent run.
+      assert.ok(waitsOf(list).some(own => own.kind === "APPROVAL" && own.runKind === "AGENT" && own.runId === wait.summary.workerRunId));
+      await act(async () => { view.unmount(); });
+    });
+
+    it("continues the harness at harness/continue-worker once the worker finished; a second continuation finds no wait (404)", async () => {
+      const list = name("waits.harnessWorkerFinished");
+      const wait = waitIn(list, "WORKER");
+      const { view, replay } = await openAt(path, WAITS_PATH, {
+        [WAITS_READ]: answer(list),
+        "POST /management/harness/continue-worker": inTurn(name("continueHarnessWorker.notFinished"), name("continueHarnessWorker"),
+          name("continueHarnessWorker.stale"))
+      });
+      const item = itemOf(view, wait);
+      assert.deepEqual(decisionButtons(item), ["CONTINUE"]);
+      assert.ok(textIn(item).includes("with the foundry.harness.resume permission, and foundry.agent.resume, which Foundry also checks."));
+      await press(buttonIn(itemOf(view, wait), "CONTINUE"));
+      assert.ok(textOf(view).includes(WORKER_NOT_FINISHED_TEXT), "derived order: not finished yet");
+      await press(buttonIn(itemOf(view, wait), "CONTINUE"));
+      const answered = recordedBody<{ runId: string; status: string }>(name("continueHarnessWorker"));
+      assert.ok(textOf(view).includes(`CONTINUE sent for the WORKER wait of run ${wait.runId}: run ${answered.runId} is now ${answered.status}.`));
+      await press(buttonIn(itemOf(view, wait), "CONTINUE"));
+      assert.ok(textOf(view).includes(ALREADY_RESOLVED), "a harness that no longer waits answers 404 WAIT_NOT_FOUND");
+      assert.equal(waitReads(replay), 4);
+      assert.deepEqual(posted(replay, "/management/harness/continue-worker"), [1, 2, 3].map(() => recordedRequest(name("continueHarnessWorker"))));
       await act(async () => { view.unmount(); });
     });
   });
 }
+
+describe("waits filter before slice 5 (LLD 13.4, slice4:secured)", () => {
+  it("does not offer WORKER to a Foundry that does not run supervisors, which would refuse the kind", async () => {
+    const { view } = await openAt("slice4:secured", WAITS_PATH, { [WAITS_READ]: page([]) });
+    const kinds = view.root.findAll(node => node.type === "label" && node.findAll(child => child.type === "input").length === 1)
+      .map(label => textIn(label).trim());
+    assert.ok(kinds.includes("APPROVAL") && !kinds.includes("WORKER"), kinds.join(", "));
+    await act(async () => { view.unmount(); });
+  });
+});
 
 describe("a refused harness continuation (LLD 13.2 and 13.4, slice2:secured)", () => {
   it("names the route's permission and the one Foundry checks underneath it (403 derived: without identity nothing is checked)", async () => {

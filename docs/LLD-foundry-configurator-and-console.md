@@ -2,8 +2,9 @@
 
 Status: **proposed design, for review**, except section 1.1 (`http-transport`, wave 0, implemented 2026-12-08) and
 section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09), section 10 (wave 3, agent
-editing, implemented 2026-12-09), section 11 (wave 4, composition editing, implemented 2026-12-10) and section 13
-(wave 2, durable views, implemented 2026-12-11). The model, the management routes and the decisions are in unfurl-foundry
+editing, implemented 2026-12-09), section 11 (wave 4, composition editing, implemented 2026-12-10), section 12 (wave 5,
+supervisor, implemented 2026-12-10) and section 13 (wave 2, durable views, implemented 2026-12-11). The model, the
+management routes and the decisions are in unfurl-foundry
 [HLD-agent-configurator-and-console](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) (called "the
 HLD" below); this document is how the webapp is built on them.
 
@@ -124,7 +125,8 @@ error. It re-exports `FetchLike` and `FetchResponseLike`, so its callers' import
   are not projected, so the Console marks no stage from them (13.5).
 - **Composition runs.** The checkpoint from `POST /compositions/query`, refreshed with backoff while not terminal
   (there is no composition stream today), and the history route afterwards. A task opens its agent's run; a
-  delegation event opens the worker's run; handoffs advance the handoff counter.
+  supervisor's agent-tool call opens the worker's run (from checkpoint histories in wave 5, 12.6; from the events
+  `TASK_CHANGED` and `DELEGATION_CHANGED` in wave 2); handoffs advance the handoff counter.
 - **Waits.** Listed from `GET /management/waits` (HLD 4.4); each item carries its allowed decisions, its resolution
   route and the permission it needs, and the Console offers exactly those decisions through that route. A tool
   approval's arguments are fetched from `GET /management/approvals` when the person opens it. Composition waits
@@ -172,7 +174,8 @@ In waves, each gated on its Foundry slice, as
 | 2 durable views | implemented 2026-12-11 (section 13) |
 | 3 agent editing | implemented 2026-12-09 (section 10) |
 | 4 composition editing | implemented 2026-12-10 (section 11) |
-| 5 to 7 | not started |
+| 5 supervisor | implemented 2026-12-10 (section 12) |
+| 6 and 7 | not started |
 
 ## 9. Wave 1: the read-only Configurator and Console
 
@@ -256,8 +259,8 @@ that need them.
     `response`. The drawing's own nodes and edges take ids no node or edge of the graph uses: the preferred id
     (`output-gate`, `response`, `to-gate:<task>`, `gate-to-response`), or else the first free `<preferred>#<n>`
     counting from 2. A drawing element is found by its kind, never by its id.
-  - `SUPERVISOR` and `HANDOFF` answer `{kind: "UNSUPPORTED_PATTERN", pattern}` until their waves (5 and 6). `ROUTER`
-    is drawn from wave 4 (11.5). Foundry answers only `GRAPH` before its slice 4.
+  - `HANDOFF` answers `{kind: "UNSUPPORTED_PATTERN", pattern}` until its wave (6). `ROUTER` is drawn from wave 4
+    (11.5) and `SUPERVISOR` from wave 5 (12.5). Foundry answers only `GRAPH` before its slice 4.
   - A cycle in `GRAPH` edges, which Foundry's validation refuses, answers `{kind: "INVALID_GRAPH"}` and is never
     drawn.
 - **The phase graph** reuses the `GRAPH` layering over phases, with dependencies and conditional edges as its edges.
@@ -571,7 +574,8 @@ draft goes to the dry-run validate route and the webapp shows the answer.
   `GET /management/compositions` (`servesCompositionListing`, Foundry from slice 4). A Foundry that serves composition
   views without it (before slice 4), or whose profile cannot be read, keeps wave 1's form that opens a composition by
   its exact `id@version`.
-- **Patterns offered.** `GRAPH`, `SINGLE` and `ROUTER`, the patterns Foundry runs from slice 4. `SUPERVISOR` and
+- **Patterns offered.** `GRAPH`, `SINGLE` and `ROUTER`, the patterns Foundry runs from slice 4 (wave 5 adds `SUPERVISOR` for a
+  Foundry from slice 5, 12.1). `SUPERVISOR` and
   `HANDOFF` are not offered: Foundry refuses them with `PATTERN_NOT_AVAILABLE` until its slices 5 and 6. The new
   screen without a pattern, or with one not offered, says so ("This Foundry cannot run the X pattern yet: Foundry
   refuses it with PATTERN_NOT_AVAILABLE, so it is not edited here.") and links the offered patterns; a composition
@@ -741,6 +745,180 @@ panel is guessed: a status the history does not answer is shown as pending.
   (`history.routed`), `NO_ROUTE_MATCHED` (`history.unroutable`) and the fallback (`history.fallback`); the Console
   pages history at 200, as the recordings do.
 
+## 12. Wave 5: supervisor
+
+Built on Foundry Phase 10 slice 5 (Foundry
+[LLD-agent-configurator-and-console 4.2, 6 and 7](../../unfurl-foundry/docs/LLD-agent-configurator-and-console.md)). The
+Configurator draws and edits `SUPERVISOR` compositions, whose workers are the supervisor agent's agent tools. The
+Console follows a run down: from a composition task to the agent run it started, and from a supervisor's run to each
+worker's run. It also shows a supervisor that waits on its worker. Everything comes from checkpoint histories
+(`source: CHECKPOINT`) and the run view.
+
+**Wave 2 owns two pieces (decided 2026-12-10),** because wave 2 reads event histories and resolves waits:
+- the same drill-down from event histories (`DELEGATION_CHANGED`, and `TASK_CHANGED` with its `childRunId`), 13.5;
+- the `continue-worker` decision in the waits screen, 13.4.
+
+### 12.1 What wave 5 serves
+
+| Route (under the webapp's base path) | Screen | Foundry routes (permission) |
+|---|---|---|
+| `/configurator/compositions/new?pattern=SUPERVISOR` | a new `SUPERVISOR` draft | as 11.1 |
+| `/configurator/compositions/:ref` | a `SUPERVISOR` canvas with its workers | unchanged |
+| `/console/runs/compositions/:runId` | each task links to the agent run it started | unchanged: the history's tasks carry `childRunId` |
+| `/console/runs/agents/:runId` | the **Workers** panel and the worker wait | unchanged: the history's `CALL` entries carry `delegation`, and the run view's `toolWait` carries `waitKind` and `childRunId` |
+
+- **Where `SUPERVISOR` is offered.** It is offered beside wave 4's patterns when both of these hold:
+  - composition authoring is served (11.1);
+  - the profile's `routes` include `POST /management/agents/continue-worker` (`servesSupervisors`). Foundry serves
+    that route from slice 5, the slice that runs supervisors.
+
+  Otherwise `SUPERVISOR` keeps wave 4's sentence: "This Foundry cannot run the SUPERVISOR pattern yet: Foundry refuses
+  it with PATTERN_NOT_AVAILABLE, so it is not edited here." A Foundry before slice 5 refuses the pattern exactly so.
+  When the profile cannot be read, that failure is shown and `SUPERVISOR` is not offered.
+- **Drawing does not depend on that check.** A view whose `pattern` is `SUPERVISOR` is drawn whatever the profile
+  says, since only a Foundry that runs supervisors answers one.
+- **Drill-down from checkpoint histories.**
+  - A composition task's agent run is its `childRunId` in the history's run summary (Foundry 6.3).
+  - A worker's run is the `delegation.childRunId` of its supervisor's agent-tool `CALL`.
+  - A task never dispatched, and an agent-tool call whose worker never started, carry neither, and nothing links.
+  - An event-sourced history has no timeline. Its run summary's tasks carry `childRunId` all the same, and its workers
+    are its `DELEGATION_CHANGED` events (wave 2, 13.5).
+- **The worker wait.** A phase whose `toolWait.waitKind` is `WORKER` waits on the worker run `toolWait.childRunId`.
+  The run shows the wait and links that run. It says how the wait ends: "Foundry continues the supervisor with
+  continue-worker once that run finishes. Its decisions are on the waits screen." It links the waits screen and offers
+  no decision itself: the waits screen offers Foundry's (wave 2, 13.4).
+
+### 12.2 `foundry-client` additions
+
+- **Types:**
+  - `FoundryToolWait` gains `waitKind` and `childRunId`. `waitKind` is `APPROVAL` or `WORKER`; it is absent before
+    slice 5, which means an approval. `childRunId` is `null` for an approval. `approvalId` is `null` for a worker wait.
+  - `FoundryCallEntry` gains `delegation?: {workerRef, childRunId, activationId}`. It is present on an agent tool's
+    `TOOL` call whose worker started.
+  - `FoundryTaskRun` gains `childRunId?` and `activationId?`: the task's latest activation and the agent run it
+    started. A task never dispatched has neither.
+- **`servesSupervisors(profile)`** is true when the profile's `routes` include
+  `POST /management/agents/continue-worker`.
+- **No new call.** A worker's run and a task's run are agent runs, read with `agentRun` and `agentHistory`.
+  `continue-worker` is wave 2's (`continueWorker` and `continueHarnessWorker`, 13.2).
+
+### 12.3 The draft
+
+- **A new `SUPERVISOR` composition** is 11.3's common fields with one task, `supervise`, and no edges, as `SINGLE`.
+  - Its agent is the first agent `GET /management/agents` lists that declares an agent tool (a `toolRefs` entry
+    starting `agent:`). If none does, it is the first listed agent, and Foundry's `SUPERVISOR_WITHOUT_WORKERS` stands
+    on the task's agent until the author picks a supervisor. With no agent listed, it is empty, as in 11.3.
+  - Its task's `toolScope` and `permissionScope` each list that agent's agent tools (`agent:<worker>`). A composition task
+    narrows its agent to its scopes, so Foundry refuses a supervisor task whose scopes leave out a worker with
+    `SUPERVISOR_WORKER_OUT_OF_SCOPE` on that scope (Foundry configurator LLD 4.2, "The supervisor's scopes"). With no
+    agent listed, both are empty.
+  - A supervisor has exactly its one task. Adding a task is refused with "A SUPERVISOR composition has exactly its one
+    task; its workers are its agent's agent tools." Renaming the task works as in 11.3.
+- **Choosing the supervisor's agent** refills both scopes: the agent tools of the agent chosen before are removed, the
+  new agent's are added, and anything else the author listed stays. When the agents could not be listed the agent is a
+  text field (11.4) and the scopes are left as they are; Foundry's issue then stands on any scope that misses a worker.
+
+### 12.4 The editor
+
+- **The task's agent** is chosen as in 11.4. Each agent that declares agent tools is listed with them, for example
+  `desk-lead@1.0.0 (workers: writer@1.0.0)`, so the author can see which agents can supervise.
+- **The Supervisor panel** (LLD 5, "Pattern editors"):
+  - It lists the workers from Foundry's last accepted view (`workers`), each linked to its agent. Nothing is derived
+    in the browser.
+  - It says where workers are changed: "Workers are the supervisor agent's agent tools: change them on that agent."
+    It links the agent's screen, which offers "Edit as a new version" or "Save as new" (wave 3). The agent editor
+    already offers agent tools and `delegationPolicy.maxDepth` (10.4).
+  - While the view lists no workers, the panel says so. Foundry's `SUPERVISOR_WITHOUT_WORKERS` lands on the task's
+    agent field.
+- **The scopes** stay editable as in 11.4. Foundry's `SUPERVISOR_WORKER_OUT_OF_SCOPE` lands on the scope field that
+  misses a worker, naming the missing agent tools.
+- **The canvas, validation, save and run** are exactly 11.4's.
+
+### 12.5 `graph-layout`: the `SUPERVISOR` layout
+
+- **New kinds:** node kind `WORKER` and edge kind `DELEGATION`.
+- **The shape check (`supervisorShapeProblem`).** `patternLayout("SUPERVISOR", graph)` accepts this shape:
+  - exactly one `TASK` node (the supervisor) and any number of `WORKER` nodes;
+  - edges that are all `DELEGATION` edges from the supervisor to a worker, one into each worker.
+
+  Anything else answers `{kind: "INVALID_GRAPH", reason}`, never a guessed drawing. A supervisor without workers is
+  drawn: the picture is what the view lists, and the panel says why it is empty.
+- **Positions:**
+  - the supervisor is on the first row, in the first column;
+  - the workers are on the second row, from the second column, in view order;
+  - the output gate follows in the first column, on the row after the workers (the second row when there are none),
+    and the response node is below it.
+
+  The supervisor leads into the gate. A worker's result returns through its delegation, so no edge leaves a worker.
+  The gate and response ids are fresh as in 9.3.
+- **`compositionFlow`** adds, for a `SUPERVISOR` view, one `WORKER` node per `workers` entry:
+  - its label is the worker's agent and its detail is "worker of <task>";
+  - its id is fresh against the task ids (preferred `worker:<agentRef>`);
+  - a `DELEGATION` edge labelled "agent tool" leads into it from its supervisor task.
+
+  Workers get no run overlay. Their runs are the supervisor run's children, opened from its Workers panel.
+
+### 12.6 Drill-down in runs
+
+- **Composition runs.**
+  - The task table gains an **Agent run** column. A task with a `childRunId` links to that agent run
+    (`/console/runs/agents/:childRunId`); the others say "not started".
+  - A `SUPERVISOR` canvas lists its workers under the tasks. Their runs are found from the supervisor task's run.
+- **Agent runs.**
+  - **Workers panel.** It is shown when the history has `CALL` entries with `delegation`, one row per delegation in
+    timeline order: the worker agent (linked), the worker run (linked), the call's status and failure code, and when.
+    From an event history the rows are its `DELEGATION_CHANGED` events instead (wave 2, 13.5).
+  - **The timeline.** An agent-tool call's row names its worker and links the worker run.
+  - **The worker wait.** A phase waiting on its worker gets the overlay note "waits for worker run <id>" (an approval
+    keeps "waits for approval <id> of <tool>").
+  - **The Worker wait panel.** It names the phase, the worker (from the agent tool's name) and the linked worker run,
+    with 12.1's sentence on how the wait ends.
+
+### 12.7 Tests (wave 5)
+
+- **Client:** the new fields decoded from the slice-5 recordings (a task's `childRunId`, a `CALL`'s `delegation`, a
+  `WORKER` tool wait); `servesSupervisors` on slice-5 and slice-4 profiles; `FOUNDRY_OPERATIONS` still matches the
+  slice-5 `/openapi.json`.
+- **Layouts:**
+  - the `SUPERVISOR` picture's rows: supervisor, workers, gate, response;
+  - a supervisor without workers;
+  - `INVALID_GRAPH` for two tasks, an edge between tasks, a worker without a delegation, and a delegation from a
+    worker.
+- **Views:** `compositionFlow`'s workers with fresh ids and delegation edges; the worker-wait overlay note.
+- **Draft model:** the new `SUPERVISOR` request, its agent choice and its scopes; choosing another agent refills the
+  scopes and keeps the author's other entries; adding a task refused.
+- **Editor**, replaying the recordings in both identity paths:
+  - `SUPERVISOR` is offered only with `servesSupervisors`;
+  - `SUPERVISOR_WITHOUT_WORKERS` lands on the task's agent;
+  - choosing the supervisor fills both scopes; `SUPERVISOR_WORKER_OUT_OF_SCOPE` lands on a scope the author emptied;
+  - an accepted draft lists its workers and draws them;
+  - Run saves, starts and opens the run.
+- **Console:**
+  - a recorded supervisor composition run links its task to its agent run;
+  - that run's Workers panel links the worker's run;
+  - a supervisor waiting on its worker shows the Worker wait panel with the worker run and the waits screen linked,
+    and no decision.
+- **Real Foundry.** `scripts/verify-foundry-webapp.mjs` adds a supervisor check on the secured and open mounts,
+  hosted and standalone:
+  - It creates a supervisor agent through Foundry's create route. The agent's only tool is
+    `agent:<UNFURL_FOUNDRY_AGENT>`, with `delegationPolicy.maxDepth: 1`.
+  - It opens New composition with `SUPERVISOR`, chooses that agent, and waits until Foundry accepts the draft and the
+    canvas draws the worker. Choosing the agent filled both scopes with its agent tool.
+  - It saves and runs the composition. On the run it follows the task's agent run, then the Workers panel's worker
+    run, which is a completed run of the gate's agent.
+
+  The Foundries must be built from slice 5, and the token needs `agent:<UNFURL_FOUNDRY_AGENT>` (an agent tool's
+  permission, Foundry LLD 6.2). The model provider of those Foundries must call an offered agent tool: the
+  recordings' delegating provider stub does.
+- **Fixtures.** `packages/foundry-client/fixtures/foundry-slice5-recorded.json` is recorded from two real Foundry
+  servers built from slice 5, secured and open with both stores.
+  - The provider is a stub that calls the first agent tool it is offered, then answers.
+  - One supervisor composition run completes through its worker (`history.supervised`, the supervisor's
+    `agentRun.supervisor`, `agentHistory.supervisor` and the worker's `agentRun.worker`).
+  - One supervisor waits on a worker whose created tool needs approval (`agentRun.waitingSupervisor`).
+  - A supervisor draft whose scopes leave out its worker (`validate.outOfScope`).
+  - The request bodies are recorded as sent, and the deployment root is redacted.
+
 ## 13. Wave 2: durable views
 
 Built on Foundry Phase 10 slice 2 (Foundry
@@ -749,7 +927,7 @@ Console lists the tenant's open waits and resolves them, one decision at a time,
 Run histories read from stored events show the events and their completeness. Nothing about a wait or a gap is decided
 in the browser: Foundry answers which decisions a wait takes now, on which route, with which permission, and how
 complete a history is. Wave 5 gives this wave two more pieces that need Foundry's slice 5 (LLD 12): drill-down from
-event histories, and the worker continuation in the waits screen. They are added with that slice.
+event histories (13.5), and the worker continuation in the waits screen (13.4).
 
 ### 13.1 What wave 2 serves
 
@@ -790,8 +968,7 @@ event histories, and the worker continuation in the waits screen. They are added
   - `workerRef`, `outcome`, `failureCode` and `workerStatus` on `DELEGATION_CHANGED`;
   - `promptTokens` and `completionTokens`.
 
-  Wave 2 shows every field as text in the events table. Opening the task's or worker's run from these identifiers is
-  the drill-down that follows wave 5.
+  The events table shows every field as text, and links the run and agent identifiers (13.5).
 
   A type this client does not know is kept and shown with its name, never dropped.
 - **Waits.**
@@ -815,6 +992,8 @@ event histories, and the worker continuation in the waits screen. They are added
   | `approveHarness(runId, waitRef)` | `POST /management/harness/approve` | `{runId, waitRef}`; answers `{runId, waitRef, approvalToken}` |
   | `resumeHarness(runId, signal)` | `POST /management/harness/resume` | `{runId, signal}` |
   | `continueHarnessTool(call)` | `POST /management/harness/continue-tool` | `{harnessRunId, runId, phaseId, toolCallId, approvalId}` |
+  | `continueWorker(call)` | `POST /management/agents/continue-worker` (slice 5) | `{runId, phaseId, toolCallId}` |
+  | `continueHarnessWorker(runId)` | `POST /management/harness/continue-worker` (slice 5) | `{runId}` |
   | `cancelHarness(runId)` | `POST /management/harness/cancel` | `{runId}` |
   | `resolveCompositionWait(runId, waitRef, decision)` | `POST /compositions/resume` | `{runId, waitRef, decision}` |
   | `signalComposition(runId, signal)` | `POST /compositions/resume` | `{runId, signal}`, the untyped form for `SIGNAL` |
@@ -825,12 +1004,16 @@ event histories, and the worker continuation in the waits screen. They are added
   Agent and harness answers are the run as Foundry returns it, read only for `runId` and `status`. A composition's
   answer is its checkpoint, read for the same fields as a start (`FoundryCompositionRunStart`).
 - **`servesWaits(profile)`** is true when the profile's `routes` include `GET /management/waits`.
+- **`servedWaitKinds(profile)`** is the wait kinds the filter offers: `FOUNDRY_WAIT_KINDS`, without `WORKER` unless
+  `servesSupervisors(profile)` (12.2).
 - `FOUNDRY_OPERATIONS` gains every call above with its permission, each checked against the recorded `/openapi.json`.
 - **Permissions underneath a route.** An operation may also list `underneath`: permissions Foundry checks below the
   route's own, which the OpenAPI does not carry. Foundry's management LLD (authorization) names one: every executable
   tool continuation also needs `foundry.agent.resume`, through `AgentContinuationAuthorizer`. So
   `continueHarnessTool` lists `underneath: ["foundry.agent.resume"]`, beside its route permission
-  `foundry.harness.resume`. (`continueAgentTool`'s own permission is already `foundry.agent.resume`.)
+  `foundry.harness.resume`. So does `continueHarnessWorker`: a harness's worker continuation runs the agent worker
+  continuation, which `AgentContinuationAuthorizer.mayContinueWorker` checks with the same permission (Foundry LLD 6.4).
+  (`continueAgentTool`'s and `continueWorker`'s own permission is already `foundry.agent.resume`.)
   - `FoundryApiError` carries them as `underneath`, and a `403` names them after the route's permission: "Not
     permitted: this needs the foundry.harness.resume permission, and foundry.agent.resume, which Foundry also checks".
   - `permissionsUnderneath(route)` gives them for a route path, so a screen can name them before anything is sent.
@@ -857,17 +1040,20 @@ event histories, and the worker continuation in the waits screen. They are added
   - its run: the run id links the agent or composition run in the Console, and a harness run's id is shown as text
     (the Console has no harness screen);
   - when it opened;
-  - its summary's identifiers by name (tool, phase, task, approval, child run, error code);
+  - its summary's identifiers by name (tool, phase, task, approval, child run, worker, worker run, worker status, error
+    code);
   - the permission its resolution needs, and any permission Foundry checks underneath that route
     (`permissionsUnderneath`, 13.2);
   - one button per decision Foundry lists, and nothing else.
-- **The filter.** One checkbox per wait kind of Foundry LLD 9.2. A change reads the list again with `kind`, and nothing
-  is filtered in the browser.
+- **The filter.** One checkbox per wait kind of Foundry LLD 9.2 that this Foundry serves (`servedWaitKinds`): `WORKER`
+  only with `servesSupervisors`, since an older Foundry refuses it as an unknown kind (`400`). While the profile cannot
+  be read every kind is offered, and Foundry's answer to the filter decides. A change reads the list again with `kind`,
+  and nothing is filtered in the browser.
 - **Decisions are carried out by route** (Strategy: `WAIT_RESOLUTIONS`, keyed by `resolution.route`). Each strategy
   builds the route's body from the item's `runId`, `waitRef` and `summary`.
   - A route this Console has no strategy for shows "This Console cannot resolve waits at <route> yet." and offers no
     button. Nothing is guessed.
-  - Wave 5 adds the worker-continuation routes to the table.
+  - Foundry's slice 5 adds the worker-continuation routes, `agents/continue-worker` and `harness/continue-worker`.
 - **What each decision does:**
   - `APPROVE` and `DENY` on an agent's or a harness child's tool record the person's decision at
     `approvals/resolve`. They never run the tool. The list is then read again, and the wait comes back with its next
@@ -887,6 +1073,19 @@ event histories, and the worker continuation in the waits screen. They are added
     - A harness approval granted elsewhere, or before a reload, offers `RESUME` but has no token in this page. It says:
       "This approval was granted, and Foundry gives its one-time token only to whoever granted it, so this Console
       cannot resume it." No button is shown.
+  - **Worker waits** (`WORKER`, Foundry slice 5, Foundry LLD 6.4 and 9.2). A supervisor waits on the worker run its
+    agent tool started.
+    - The item names the worker (`workerRef`, linked to its agent) and links the worker's run: `summary.childRunId` for
+      an agent's wait, `summary.workerRunId` for a harness child's, whose `childRunId` is the supervisor run (also
+      linked). It shows `workerStatus`.
+    - While the worker is not terminal Foundry lists only `CANCEL`, on the supervisor's or the harness's cancel route.
+      The item says: "The worker run has its own wait, listed separately: resolve that first. Once the worker finishes,
+      this wait offers CONTINUE." Cancelling the supervisor leaves its worker as it is.
+    - Once the worker is terminal Foundry lists `CONTINUE`. It posts `agents/continue-worker` with `{runId, phaseId,
+      toolCallId}` from the item's run and summary, or `harness/continue-worker` with `{runId}` for a harness. The
+      supervisor adopts the worker's outcome; nothing is sent to the worker again.
+    - `409 WORKER_NOT_FINISHED` (the list was older than the worker's state) reads the list again. Above it the Console
+      says: "The worker run has not finished, so its supervisor cannot be continued yet."
   - **Composition decisions** (`RETRY`, `FAIL`, `RESUME`, `RETAKE`) post `{runId, waitRef, decision}`.
     - `FAIL` on `TASK_OUTCOME_UNKNOWN` asks for a confirmation that carries the warning first: "An unreachable original
       execution may still finish; its result will be recorded but not used."
@@ -896,7 +1095,8 @@ event histories, and the worker continuation in the waits screen. They are added
 - **Answers:**
   - A success reads the list again. A notice above the list says what was sent and the answered run's new status:
     "<action> sent for the <kind> wait of run <runId>: <run> is now <status>." It stays until the next decision.
-  - `409 WAIT_ALREADY_RESOLVED`, or `409 CONFLICT` from `approvals/resolve` (no longer pending), reads the list
+  - `409 WAIT_ALREADY_RESOLVED`, `404 WAIT_NOT_FOUND` (a harness that no longer waits answers a second
+    `harness/continue-worker` so), or `409 CONFLICT` from `approvals/resolve` (no longer pending), reads the list
     again. Above it the Console says: "Someone else resolved this wait first."
   - `409 FENCE_UNAVAILABLE` keeps the wait, and the item shows: "Foundry could not write the takeover
     (FENCE_UNAVAILABLE), so nothing changed and the wait is still open. Try RETAKE again later." Foundry's own reason
@@ -945,6 +1145,16 @@ event histories, and the worker continuation in the waits screen. They are added
     - Nothing else is marked: no projected event names the other stages (model and validation events are not stored).
   - **Per-phase counts:** tool calls, tool failures and token totals from `COST_CHANGED`. They are shown beside the
     loop as "tool calls" and never as tool rounds: a round can hold several calls.
+- **Drill-down** (Foundry slice 5, as 12.6 from checkpoint histories):
+  - In the events table a `childRunId` value links that agent run: on `TASK_CHANGED` the task's agent run, on
+    `DELEGATION_CHANGED` the worker's run. A `workerRef` value links the worker agent. Every other value stays text.
+  - **Workers panel.** An agent run's `DELEGATION_CHANGED` events give its rows, one per worker run (`childRunId`) in
+    the order of its first event: the worker agent (linked), the worker run (linked), the latest status, and when the
+    worker started. The status is `STARTED`, or `COMPLETED` with its `outcome` (`SUCCEEDED`, `FAILED` or `WAITING`) and
+    any `failureCode`. A worker adopted by `continue-worker` emits `STARTED` and `COMPLETED` again for the same run,
+    so it stays one row, showing its latest status. An event without `childRunId` or `workerRef` makes no row.
+  - **Composition runs.** The task table's **Agent run** column (12.6) reads `childRunId` from the history's run
+    summary, which Foundry gives for both sources.
 - **Composition runs.** Task statuses come from the history's `run`, as in wave 1. The events table and completeness
   are added. A history whose `run` is `null` (`CHECKPOINT_HISTORY_UNAVAILABLE`) shows the events and the alert without
   the canvas, saying: "The run's checkpoints could not be read, so its composition cannot be drawn."
@@ -970,13 +1180,20 @@ event histories, and the worker continuation in the waits screen. They are added
   - a stale wait answers `409 WAIT_ALREADY_RESOLVED` and the list is read again;
   - a route without a strategy shows its sentence and no button;
   - a harness `RESUME` refuses a signal that sets `waitRef`, and "Approve and resume" sends the token it was given;
-  - the filter sends `kind`, and "Load more" sends the cursor.
+  - the filter sends `kind`, and "Load more" sends the cursor;
+  - a supervisor's `WORKER` wait offers `CANCEL` while its worker waits, with the worker run linked; once the worker
+    finished it offers `CONTINUE`, sent to `agents/continue-worker`; a stale one answers `409 WAIT_ALREADY_RESOLVED`,
+    and an early one `409 WORKER_NOT_FINISHED`, each reading the list again;
+  - the same for a harness whose child supervisor waits on its worker, at `harness/continue-worker`, whose stale
+    answer is `404 WAIT_NOT_FOUND`.
 - **Run screens:**
   - an agent run and a composition run from `EVENTS` histories, each with `COMPLETE`, `OPEN` and `INCOMPLETE`
     (`RECOVERY`) recorded;
   - `CHECKPOINT_HISTORY_UNAVAILABLE` and `HISTORY_EXPIRED`;
   - the active tool step of a run waiting for approval;
-  - a `CHECKPOINT` history still shows wave 1's note.
+  - a `CHECKPOINT` history still shows wave 1's note;
+  - drill-down from `EVENTS` histories: a supervisor composition's task links its agent run, the supervisor run's
+    Workers panel and events link its worker's run and agent, and a continued supervisor's adopted worker stays one row.
 - **Real Foundry.**
   - **The recordings** come from real Foundry servers built from one build holding slice 2, the `EVENTS` history `run`
     (Foundry LLD 8) and slice 5's trusted network (without identity no permission is checked, tool continuations
@@ -1002,9 +1219,18 @@ event histories, and the worker continuation in the waits screen. They are added
       - another child's tool denied, then the harness cancelled (`harness/cancel`);
       - its own approval granted (`harness/approve`, whose answer alone carries the token) and resumed with that
         token (`harness/resume`);
-      - a clarification and an escalation, each resumed with the person's JSON.
+      - a clarification and an escalation, each resumed with the person's JSON;
+    - a `SUPERVISOR` composition whose task's agent delegates to a worker that completes, read from `EVENTS` histories
+      (the composition's, the supervisor's and the worker's);
+    - a supervisor whose worker's tool needs approval: its `WORKER` wait listed with `CANCEL`, `continue-worker` refused
+      `409 WORKER_NOT_FINISHED`, the worker's approval resolved and continued, then the `WORKER` wait listed with
+      `CONTINUE`, continued, and a second `continue-worker` stale;
+    - the same through a harness, on the third Foundry (no identity, the `CHECKPOINT` source) and on a fourth, `lead`
+      (secured, without the event store). Both run a supervisor as their default harness's agent, so a harness
+      waits on its child's worker and is continued at `harness/continue-worker`.
 
-    The model stub answers a user message holding `[clarify]`, `[escalate]` or `[approval]` with that kind the first
+    The model stub calls an offered agent tool before any other tool, with a `userMessage`, as the wave 5 recordings'
+    delegating stub does. The model stub answers a user message holding `[clarify]`, `[escalate]` or `[approval]` with that kind the first
     time it sees the message, and with a result after that, since a resumed harness turn renders the same prompt;
     each recorded run's message is unique.
   - **Derived variants.** A test may derive a variant Foundry cannot be made to answer on demand, and the test names it
@@ -1022,10 +1248,14 @@ event histories, and the worker continuation in the waits screen. They are added
     - starts an agent run whose tool needs approval;
     - finds the run's wait in the list and approves it, then continues it;
     - checks that the run completes;
-    - checks that its history shows `COMPLETE` and the events.
+    - checks that its history shows `COMPLETE` and the events;
+    - with a supervisor agent it creates whose only tool is `agent:<UNFURL_FOUNDRY_APPROVAL_AGENT>`, starts a run whose
+      worker waits for approval, finds the supervisor's `WORKER` wait offering only `CANCEL`, resolves the worker's
+      approval and continues it, then continues the supervisor from its `WORKER` wait, and checks that the supervisor
+      completes and its Workers panel links the worker run (secured and open, which store agents).
 
     Wave 1's check of the `CHECKPOINT` note moves to the read-only Foundry, which binds no event store.
 
-    The secured token needs `foundry.wait.read`, `foundry.approval.read`, `foundry.approval.resolve` and
-    `foundry.agent.resume`. The gate needs one more setting, `UNFURL_FOUNDRY_APPROVAL_AGENT`: an agent both Foundries
+    The secured token needs `foundry.wait.read`, `foundry.approval.read`, `foundry.approval.resolve`,
+    `foundry.agent.resume` and `agent:<UNFURL_FOUNDRY_APPROVAL_AGENT>`. The gate needs one more setting, `UNFURL_FOUNDRY_APPROVAL_AGENT`: an agent both Foundries
     serve whose only tool needs approval.

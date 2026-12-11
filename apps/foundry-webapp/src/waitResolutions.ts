@@ -99,7 +99,8 @@ function runOutcome(answer: { readonly runId: string; readonly status: string })
 }
 
 /**
- * The strategies, keyed by Foundry's resolution route (Foundry LLD 9.2 and 9.3). Wave 5 adds the worker-continuation routes.
+ * The strategies, keyed by Foundry's resolution route (Foundry LLD 9.2 and 9.3), with the worker-continuation routes of its
+ * slice 5 (Foundry LLD 6.4).
  */
 export const WAIT_RESOLUTIONS: Readonly<Record<string, ResolutionStrategy>> = {
   // A pending tool approval: the person's decision only; it never runs the tool (the next decision does).
@@ -162,6 +163,14 @@ export const WAIT_RESOLUTIONS: Readonly<Record<string, ResolutionStrategy>> = {
       phaseId: summaryText(wait, "phaseId"), toolCallId: summaryText(wait, "toolCallId"), approvalId: summaryText(wait, "approvalId") }))
   },
   "/management/harness/cancel": { actions: plain, carryOut: async ({ client, wait }) => runOutcome(await client.cancelHarness(wait.runId)) },
+  // A supervisor whose worker run finished: it adopts the worker's outcome, and nothing is sent to the worker again.
+  "/management/agents/continue-worker": {
+    actions: plain,
+    carryOut: async ({ client, wait }) => runOutcome(await client.continueWorker({ runId: wait.runId, phaseId: summaryText(wait, "phaseId"),
+      toolCallId: summaryText(wait, "toolCallId") }))
+  },
+  // A harness whose child supervisor's worker finished: Foundry reads the child's worker wait from the harness itself.
+  "/management/harness/continue-worker": { actions: plain, carryOut: async ({ client, wait }) => runOutcome(await client.continueHarnessWorker(wait.runId)) },
   // A composition wait: the typed decision, or the untyped signal for a run from before activations (SIGNAL).
   "/compositions/resume": {
     actions: wait => {
