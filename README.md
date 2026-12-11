@@ -463,6 +463,8 @@ In Manage environments, enter the runtime input option (for example `foundryDepl
 ## Foundry Configurator and Console
 
 The `foundry-webapp` reads a running Foundry ([LLD §9](docs/LLD-foundry-configurator-and-console.md#9-wave-1-the-read-only-configurator-and-console)).
+For a step-by-step walk-through of how Foundry and this webapp were added to Unfurl UI, to follow when adding the next
+component's UI, see [Example: adding Foundry and its UI](docs/examples/adding-foundry-and-its-ui.md).
 In development both dev servers proxy `/foundry` to the Foundry named by `UNFURL_FOUNDRY_URL` (default
 `http://127.0.0.1:7979`), removing the prefix.
 
