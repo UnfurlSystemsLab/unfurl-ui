@@ -61,14 +61,6 @@ export function recorded(name: string): Recorded {
   return entry;
 }
 
-/**
- * Whether a recording holds an answer by this name: a step one deployment could not record (open's tool continuations
- * before Foundry's slice 5, LLD 13.6) is checked wherever it was recorded, and on every deployment once it is.
- */
-export function hasRecorded(name: string): boolean {
-  return ALL_RECORDED[name] !== undefined;
-}
-
 /** Every recorded name that starts with a prefix, in recording order: a test checks each recorded case, not a chosen few. */
 export function recordedNames(prefix: string): string[] {
   return Object.keys(ALL_RECORDED).filter(name => name.startsWith(prefix));

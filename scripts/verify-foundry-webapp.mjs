@@ -23,7 +23,7 @@
 //                                drawn from checkpoints
 //   UNFURL_FOUNDRY_TENANT        the tenant the token names, and the tenant sent to the open Foundry
 //   UNFURL_FOUNDRY_AGENT         an agent both serve (exact id@version); its output carries assistantMessage, which the
-//                                gate's router branches on
+//                                gate's router branches on, and the agents the gate creates run on its default model
 //   UNFURL_FOUNDRY_COMPOSITION   a GRAPH composition both serve (exact id@version)
 //   UNFURL_FOUNDRY_APPROVAL_AGENT an agent the secured and open Foundries serve (exact id@version) whose only tool needs
 //                                approval, so each run of it waits once for that approval
@@ -278,6 +278,11 @@ async function checkEditing(page, root, base, identity, mount) {
   assert.ok(await page.getByRole("button", { name: "Save", exact: true }).isDisabled(), "a draft with issues cannot be saved");
 
   await field(page, "/definition/id").locator("input").fill(id);
+  // The model the gate's own agent runs on: a new agent starts with the first model Foundry lists, and a deployment may
+  // list one that does not answer (a provider kept for failure scenarios), which the gate must not depend on.
+  const agentSource = await foundryCall(base, identity, "GET", `/management/agents/${encodeURIComponent(AGENT)}/definition`);
+  assert.equal(typeof agentSource.definition.defaultModelRef, "string", `${AGENT} names a default model`);
+  await field(page, "/definition/defaultModelRef").locator("select").selectOption(agentSource.definition.defaultModelRef);
   await field(page, "/prompts/main").locator("textarea").fill("You answer briefly.");
   await field(page, CONTEXT_POLICY).locator("input").fill("8192");
   await field(page, CONTEXT_POLICY).locator("select").nth(0).selectOption("true");

@@ -370,25 +370,23 @@ describe("durable views (wave 2)", () => {
         [`${path}.resumeHarness.escalation`, (client, body) => client.resumeHarness(body.runId!, body.signal)],
         [`${path}.resumeComposition.retry`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RETRY")],
         [`${path}.resumeComposition.fail`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "FAIL")],
-        [`${path}.resumeComposition.abandon`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "FAIL")]
+        [`${path}.resumeComposition.abandon`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "FAIL")],
+        // Continuing a tool call, granting a harness's own approval, a child's RESUME and a RETAKE that takes the activation
+        // over: without identity no permission is checked, continuations included (Foundry slice 5).
+        [`${path}.continueAgentTool`, (client, body) => client.continueAgentTool({ runId: body.runId!, phaseId: body.phaseId!,
+          toolCallId: body.toolCallId!, approvalId: body.approvalId! })],
+        [`${path}.continueHarnessTool`, (client, body) => client.continueHarnessTool(body.harnessRunId!, { runId: body.runId!,
+          phaseId: body.phaseId!, toolCallId: body.toolCallId!, approvalId: body.approvalId! })],
+        [`${path}.approveHarness`, (client, body) => client.approveHarness(body.runId!, body.waitRef!)],
+        [`${path}.resumeHarness.approval`, (client, body) => client.resumeHarness(body.runId!, body.signal)],
+        [`${path}.resumeComposition.resume`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RESUME")],
+        [`${path}.resumeComposition.retake`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RETAKE")]
       ]);
+      // The harness grant's token is in its answer only, and the resume that follows sends it.
+      const grant = recorded(`slice2:${path}.approveHarness`).body as { approvalToken: string };
+      assert.match(grant.approvalToken, /^[0-9a-f]{64}$/, path);
+      assert.equal(sentBody(`${path}.resumeHarness.approval`).signal.approvalToken, grant.approvalToken, path);
     }
-    // Continuing a tool call, granting a harness's own approval, a child's RESUME and a RETAKE that takes the activation over:
-    // recorded with identity (LLD 13.6).
-    await checkCalls([
-      ["secured.continueAgentTool", (client, body) => client.continueAgentTool({ runId: body.runId!, phaseId: body.phaseId!,
-        toolCallId: body.toolCallId!, approvalId: body.approvalId! })],
-      ["secured.continueHarnessTool", (client, body) => client.continueHarnessTool(body.harnessRunId!, { runId: body.runId!,
-        phaseId: body.phaseId!, toolCallId: body.toolCallId!, approvalId: body.approvalId! })],
-      ["secured.approveHarness", (client, body) => client.approveHarness(body.runId!, body.waitRef!)],
-      ["secured.resumeHarness.approval", (client, body) => client.resumeHarness(body.runId!, body.signal)],
-      ["secured.resumeComposition.resume", (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RESUME")],
-      ["secured.resumeComposition.retake", (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RETAKE")]
-    ]);
-    // The harness grant's token is in its answer only, and the resume that follows sends it.
-    const grant = recorded("slice2:secured.approveHarness").body as { approvalToken: string };
-    assert.match(grant.approvalToken, /^[0-9a-f]{64}$/);
-    assert.equal(sentBody("secured.resumeHarness.approval").signal.approvalToken, grant.approvalToken);
   });
 
   it("names the trusted caller in a composition decision's body only without identity", async () => {

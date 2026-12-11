@@ -20,7 +20,6 @@ import {
   TENANT,
   USER,
   answer,
-  hasRecorded,
   openAt,
   recorded,
   recordedBody,
@@ -227,7 +226,7 @@ for (const path of PATHS) {
       const { view, replay } = await openAt(path, WAITS_PATH, {
         [WAITS_READ]: inTurn(name("waits.pending"), name("waits.approved")),
         "POST /management/approvals/resolve": answer(name("resolveApproval.approve")),
-        ...(hasRecorded(name("continueAgentTool")) ? { "POST /management/agents/continue-tool": answer(name("continueAgentTool")) } : {})
+        "POST /management/agents/continue-tool": answer(name("continueAgentTool"))
       });
       await press(buttonIn(itemOf(view, wait), "APPROVE"));
       assert.deepEqual(posted(replay, "/management/approvals/resolve"), [recordedRequest(name("resolveApproval.approve"))]);
@@ -235,12 +234,9 @@ for (const path of PATHS) {
       assert.ok(textOf(view).includes(`APPROVE sent for the APPROVAL wait of run ${wait.runId}: approval ${String(wait.summary.approvalId)} is now APPROVED.`));
       const approved = waitIn(name("waits.approved"), "APPROVAL");
       assert.deepEqual(decisionButtons(itemOf(view, approved)), ["CONTINUE"]);
-      // Open records the continuation once Foundry's slice 5 (no permission checks without identity) is in its build.
-      if (hasRecorded(name("continueAgentTool"))) {
-        await press(buttonIn(itemOf(view, approved), "CONTINUE"));
-        assert.deepEqual(posted(replay, "/management/agents/continue-tool"), [recordedRequest(name("continueAgentTool"))]);
-        assert.ok(textOf(view).includes(`CONTINUE sent for the APPROVAL wait of run ${approved.runId}: run ${approved.runId} is now COMPLETED.`));
-      }
+      await press(buttonIn(itemOf(view, approved), "CONTINUE"));
+      assert.deepEqual(posted(replay, "/management/agents/continue-tool"), [recordedRequest(name("continueAgentTool"))]);
+      assert.ok(textOf(view).includes(`CONTINUE sent for the APPROVAL wait of run ${approved.runId}: run ${approved.runId} is now COMPLETED.`));
       await act(async () => { view.unmount(); });
     });
 
@@ -368,24 +364,12 @@ for (const path of PATHS) {
       const cancelled = waitIn(deniedList, "APPROVAL", "/management/harness/cancel");
       const { view, replay } = await openAt(path, WAITS_PATH, {
         [WAITS_READ]: inTurn(approvedList, deniedList),
-        ...(hasRecorded(name("continueHarnessTool")) ? { "POST /management/harness/continue-tool": answer(name("continueHarnessTool")) }
-          // Open's own continuation needs slice 5; until it is recorded, its refusal (a derived 403) shows the permissions.
-          : { "POST /management/harness/continue-tool": { status: 403, body: recorded("secured.forbidden").body } }),
+        "POST /management/harness/continue-tool": answer(name("continueHarnessTool")),
         "POST /management/harness/cancel": answer(name("cancelHarness"))
       });
       await press(buttonIn(itemOf(view, continued), "CONTINUE"));
-      if (hasRecorded(name("continueHarnessTool"))) {
-        assert.deepEqual(posted(replay, "/management/harness/continue-tool"), [recordedRequest(name("continueHarnessTool"))]);
-        assert.ok(textOf(view).includes(`CONTINUE sent for the APPROVAL wait of run ${continued.runId}: run ${continued.runId} is now COMPLETED.`));
-      } else {
-        assert.ok(textIn(itemOf(view, continued)).includes("Foundry refused the decision: Not permitted: this needs the foundry.harness.resume permission, and foundry.agent.resume, which Foundry also checks"));
-        await act(async () => { view.unmount(); });
-        const again = await openAt(path, WAITS_PATH, { [WAITS_READ]: answer(deniedList), "POST /management/harness/cancel": answer(name("cancelHarness")) });
-        await press(buttonIn(itemOf(again.view, cancelled), "CANCEL"));
-        assert.deepEqual(posted(again.replay, "/management/harness/cancel"), [recordedRequest(name("cancelHarness"))]);
-        await act(async () => { again.view.unmount(); });
-        return;
-      }
+      assert.deepEqual(posted(replay, "/management/harness/continue-tool"), [recordedRequest(name("continueHarnessTool"))]);
+      assert.ok(textOf(view).includes(`CONTINUE sent for the APPROVAL wait of run ${continued.runId}: run ${continued.runId} is now COMPLETED.`));
       await press(buttonIn(itemOf(view, cancelled), "CANCEL"));
       assert.deepEqual(posted(replay, "/management/harness/cancel"), [recordedRequest(name("cancelHarness"))]);
       assert.ok(textOf(view).includes(`CANCEL sent for the APPROVAL wait of run ${cancelled.runId}: run ${cancelled.runId} is now CANCELLED.`));
@@ -412,7 +396,6 @@ for (const path of PATHS) {
 
     it("lists a composition's waiting child with the note and a link to the child run, and RESUME adopts it", async () => {
       const list = name("waits.childWaiting");
-      if (!hasRecorded(list)) return assert.equal(path, "slice2:open", "only open waits for slice 5 to record its child approval");
       const wait = waitIn(list, "TASK_CHILD_WAITING");
       const childRunId = String(wait.summary.childRunId);
       const { view, replay } = await openAt(path, WAITS_PATH, { [WAITS_READ]: answer(list), "POST /compositions/resume": answer(name("resumeComposition.resume")) });
@@ -514,50 +497,53 @@ for (const path of PATHS) {
   });
 }
 
-describe("harness approval grants (LLD 13.4, slice2:secured)", () => {
-  const list = "slice2:secured.waits.harness";
-  const wait = () => waitIn(list, "APPROVAL", "/management/harness/approve");
+for (const path of PATHS) {
+  describe(`harness approval grants (LLD 13.4, ${path})`, () => {
+    const name = (rest: string) => `${path}.${rest}`;
+    const list = name("waits.harness");
+    const wait = () => waitIn(list, "APPROVAL", "/management/harness/approve");
 
-  it("approves, then resumes at once with the one-time token Foundry answered", async () => {
-    const { view, replay } = await openAt("slice2:secured", WAITS_PATH, {
-      [WAITS_READ]: inTurn(list, "slice2:secured.waits.harnessGranted"),
-      "POST /management/harness/approve": answer("slice2:secured.approveHarness"),
-      "POST /management/harness/resume": answer("slice2:secured.resumeHarness.approval")
+    it("approves, then resumes at once with the one-time token Foundry answered", async () => {
+      const { view, replay } = await openAt(path, WAITS_PATH, {
+        [WAITS_READ]: inTurn(list, name("waits.harnessGranted")),
+        "POST /management/harness/approve": answer(name("approveHarness")),
+        "POST /management/harness/resume": answer(name("resumeHarness.approval"))
+      });
+      await press(buttonIn(itemOf(view, wait()), "Approve and resume"));
+      assert.deepEqual(posted(replay, "/management/harness/approve"), [recordedRequest(name("approveHarness"))]);
+      const token = (recorded(name("approveHarness")).body as FoundryHarnessGrant).approvalToken;
+      const sent = posted(replay, "/management/harness/resume") as { runId: string; signal: Record<string, unknown> }[];
+      assert.equal(sent.length, 1);
+      assert.match(String(sent[0]!.signal.signalId), UUID);
+      const expected = recordedRequest(name("resumeHarness.approval"));
+      assert.deepEqual({ ...sent[0], signal: { ...sent[0]!.signal, signalId: "?" } }, { ...expected, signal: { ...(expected.signal as object), signalId: "?" } });
+      assert.equal(sent[0]!.signal.approvalToken, token);
+      assert.ok(textOf(view).includes(`Approve and resume sent for the APPROVAL wait of run ${wait().runId}: run ${wait().runId} is now COMPLETED.`));
+      await act(async () => { view.unmount(); });
     });
-    await press(buttonIn(itemOf(view, wait()), "Approve and resume"));
-    assert.deepEqual(posted(replay, "/management/harness/approve"), [recordedRequest("slice2:secured.approveHarness")]);
-    const token = (recorded("slice2:secured.approveHarness").body as FoundryHarnessGrant).approvalToken;
-    const sent = posted(replay, "/management/harness/resume") as { runId: string; signal: Record<string, unknown> }[];
-    assert.equal(sent.length, 1);
-    assert.match(String(sent[0]!.signal.signalId), UUID);
-    const expected = recordedRequest("slice2:secured.resumeHarness.approval");
-    assert.deepEqual({ ...sent[0], signal: { ...sent[0]!.signal, signalId: "?" } }, { ...expected, signal: { ...(expected.signal as object), signalId: "?" } });
-    assert.equal(sent[0]!.signal.approvalToken, token);
-    assert.ok(textOf(view).includes(`Approve and resume sent for the APPROVAL wait of run ${wait().runId}: run ${wait().runId} is now COMPLETED.`));
-    await act(async () => { view.unmount(); });
-  });
 
-  it("keeps the grant when the resume fails, and retries the resume with it without approving again", async () => {
-    const { view, replay } = await openAt("slice2:secured", WAITS_PATH, {
-      [WAITS_READ]: answer(list),
-      "POST /management/harness/approve": answer("slice2:secured.approveHarness"),
-      "POST /management/harness/resume": index => {
-        if (index === 0) throw new TypeError("fetch failed");
-        return answer("slice2:secured.resumeHarness.approval") as { status: number; body: unknown };
-      }
+    it("keeps the grant when the resume fails, and retries the resume with it without approving again", async () => {
+      const { view, replay } = await openAt(path, WAITS_PATH, {
+        [WAITS_READ]: answer(list),
+        "POST /management/harness/approve": answer(name("approveHarness")),
+        "POST /management/harness/resume": index => {
+          if (index === 0) throw new TypeError("fetch failed");
+          return answer(name("resumeHarness.approval")) as { status: number; body: unknown };
+        }
+      });
+      await press(buttonIn(itemOf(view, wait()), "Approve and resume"));
+      assert.match(textIn(itemOf(view, wait())), /The decision failed: /);
+      assert.deepEqual(decisionButtons(itemOf(view, wait())), ["Resume with the granted approval"]);
+      await press(buttonIn(itemOf(view, wait()), "Resume with the granted approval"));
+      assert.equal(posted(replay, "/management/harness/approve").length, 1, "approved once");
+      const tokens = (posted(replay, "/management/harness/resume") as { signal: Record<string, unknown> }[]).map(sent => sent.signal.approvalToken);
+      const token = (recorded(name("approveHarness")).body as FoundryHarnessGrant).approvalToken;
+      assert.deepEqual(tokens, [token, token]);
+      assert.ok(textOf(view).includes(`Resume with the granted approval sent for the APPROVAL wait of run ${wait().runId}: run ${wait().runId} is now COMPLETED.`));
+      await act(async () => { view.unmount(); });
     });
-    await press(buttonIn(itemOf(view, wait()), "Approve and resume"));
-    assert.match(textIn(itemOf(view, wait())), /The decision failed: /);
-    assert.deepEqual(decisionButtons(itemOf(view, wait())), ["Resume with the granted approval"]);
-    await press(buttonIn(itemOf(view, wait()), "Resume with the granted approval"));
-    assert.equal(posted(replay, "/management/harness/approve").length, 1, "approved once");
-    const tokens = (posted(replay, "/management/harness/resume") as { signal: Record<string, unknown> }[]).map(sent => sent.signal.approvalToken);
-    const token = (recorded("slice2:secured.approveHarness").body as FoundryHarnessGrant).approvalToken;
-    assert.deepEqual(tokens, [token, token]);
-    assert.ok(textOf(view).includes(`Resume with the granted approval sent for the APPROVAL wait of run ${wait().runId}: run ${wait().runId} is now COMPLETED.`));
-    await act(async () => { view.unmount(); });
   });
-});
+}
 
 for (const path of PATHS) {
   describe(`run screens from stored events (LLD 13.5, ${path})`, () => {
@@ -578,8 +564,6 @@ for (const path of PATHS) {
     });
 
     it("shows a completed run: COMPLETE, no open step, its call counted", async () => {
-      // Open completes its approved run once Foundry's slice 5 is in its build (LLD 13.6).
-      if (!hasRecorded(name("agentRun.completed"))) return assert.equal(path, "slice2:open");
       const runId = recordedRunId(name("agentRun.completed"));
       const { view } = await openAt(path, runPath("agent", runId), {
         [`GET /management/agents/runs/${runId}`]: answer(name("agentRun.completed")),
@@ -614,7 +598,8 @@ for (const path of PATHS) {
       await act(async () => { abandoned.view.unmount(); });
     });
 
-    it("shows a composition run whose escalation was failed by decision COMPLETE", async () => {
+    it("shows a composition run whose escalation was failed by decision COMPLETE, with each activation's child run", async () => {
+      const recordedHistory = recordedBody<FoundryEventHistory<FoundryCompositionRunSummary>>(name("compositionHistory.failedByDecision"));
       const runId = recordedRunId(name("compositionHistory.failedByDecision"));
       const { view } = await openAt(path, runPath("composition", runId), {
         [`GET /management/compositions/runs/${runId}/events?limit=200`]: answer(name("compositionHistory.failedByDecision"))
@@ -623,11 +608,28 @@ for (const path of PATHS) {
       assert.match(text, /Status: FAILED/);
       assert.ok(text.includes("Error TASK_FAILED_BY_DECISION"));
       assert.ok(text.includes("History from stored events. Every event of this run is stored."));
-      assert.ok(text.includes("Events (10)"));
+      assert.ok(text.includes(`Events (${recordedHistory.events.length})`));
+      // Each activation's task events name its child run (Foundry LLD 6.3), shown as text in the events table.
+      const started = recordedHistory.events.filter(event => event.type === "TASK_CHANGED" && event.data.transition === "COMPOSITION_TASK_STARTED");
+      assert.equal(started.length, 2, "the first dispatch and the retry each start the task");
+      for (const event of started) assert.ok(text.includes(`childRunId ${String(event.data.childRunId)}`), String(event.data.childRunId));
       await act(async () => { view.unmount(); });
     });
   });
 }
+
+describe("a refused harness continuation (LLD 13.2 and 13.4, slice2:secured)", () => {
+  it("names the route's permission and the one Foundry checks underneath it (403 derived: without identity nothing is checked)", async () => {
+    const continued = waitIn("slice2:secured.waits.harnessChildApproved", "APPROVAL", "/management/harness/continue-tool");
+    const { view } = await openAt("slice2:secured", WAITS_PATH, {
+      [WAITS_READ]: answer("slice2:secured.waits.harnessChildApproved"),
+      "POST /management/harness/continue-tool": { status: 403, body: recorded("secured.forbidden").body }
+    });
+    await press(buttonIn(itemOf(view, continued), "CONTINUE"));
+    assert.ok(textIn(itemOf(view, continued)).includes("Foundry refused the decision: Not permitted: this needs the foundry.harness.resume permission, and foundry.agent.resume, which Foundry also checks"));
+    await act(async () => { view.unmount(); });
+  });
+});
 
 describe("run screens: gaps, expiry and checkpoints (LLD 13.3 and 13.5)", () => {
   it("names the TRUNCATED and APPEND_FAILED gaps in words (details derived)", async () => {

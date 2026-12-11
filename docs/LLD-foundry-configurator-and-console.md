@@ -782,10 +782,16 @@ event histories, and the worker continuation in the waits screen. They are added
     - `events` are `FoundryStoredEvent {id, epoch, index, type, occurredAt, data}`.
   - `isEventHistory(history)` narrows the union.
 - **Stored event vocabulary.** It is Foundry's stream vocabulary (`RuntimeStreamEventType`), so `type` is one of
-  `RUN_STARTED`, `PHASE_CHANGED`, `TOOL_CHANGED`, `TASK_CHANGED`, `RUN_CHANGED`, `WAITING`, `COST_CHANGED` and
-  `TERMINAL`. `data` is Foundry's allow-list:
+  `RUN_STARTED`, `PHASE_CHANGED`, `TOOL_CHANGED`, `TASK_CHANGED`, `DELEGATION_CHANGED` (from Foundry's slice 5),
+  `RUN_CHANGED`, `WAITING`, `COST_CHANGED` and `TERMINAL`. `data` is Foundry's allow-list:
   - `agentId` (an agent run's `RUN_STARTED`), `phaseId`, `toolName`, `taskId`, `status`, `errorCode` and `transition`;
+  - `childRunId` and `activationId`: on every `TASK_CHANGED` of an activation (Foundry LLD 6.3), including
+    `COMPOSITION_TASK_STARTED`, which a dispatch emits for each task it starts, and on `DELEGATION_CHANGED`;
+  - `workerRef`, `outcome`, `failureCode` and `workerStatus` on `DELEGATION_CHANGED`;
   - `promptTokens` and `completionTokens`.
+
+  Wave 2 shows every field as text in the events table. Opening the task's or worker's run from these identifiers is
+  the drill-down that follows wave 5.
 
   A type this client does not know is kept and shown with its name, never dropped.
 - **Waits.**
@@ -988,7 +994,7 @@ event histories, and the worker continuation in the waits screen. They are added
       - recovery cannot write the takeover and the task waits on `TASK_OUTCOME_UNKNOWN`;
       - `RETAKE` is refused with `409 FENCE_UNAVAILABLE` and the wait stays;
       - with the file writable again, `RETAKE` takes the activation over, but the child it adopts was interrupted, so
-        the outcome is unknown again (secured), and `FAIL` ends the task;
+        the outcome is unknown again, and `FAIL` ends the task;
     - a stale decision (`409 WAIT_ALREADY_RESOLVED`, and `409 CONFLICT` from `approvals/resolve`);
     - harness runs of the profile's default harness, which runs an agent with the approval tool and three harness
       turns, all five waiting at once and listed together, then each resolved with the body the Console sends:
