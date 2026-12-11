@@ -4,20 +4,26 @@ import { readFileSync } from "node:fs";
 import type { FetchLike } from "@unfurl/http-transport";
 import {
   FOUNDRY_OPERATIONS,
+  FOUNDRY_WAIT_KINDS,
   FoundryApiError,
   createFoundryClient,
   foundryErrorMessage,
   instantToDate,
+  isEventHistory,
   isTerminalRunStatus,
   parseExactRef,
+  permissionsUnderneath,
   servesAgentAuthoring,
   servesCompositionAuthoring,
   servesCompositionListing,
   servesCompositionViews,
+  servedWaitKinds,
+  servesWaits,
   servesSupervisors,
   isWorkerWait,
   type FoundryAgentRequest,
   type FoundryCompositionRequest,
+  type FoundryHistory,
   type FoundryProfile
 } from "./index.js";
 
@@ -48,6 +54,15 @@ const SLICE4 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice4-recor
 }>;
 
 /**
+ * The answers recorded for wave 2 (fixtures/foundry-slice2-recorded.json, LLD 13.6): waits and every decision on its route,
+ * and histories from stored events, from Foundry built from slice 2 with the EVENTS history's run; secured and open bind a
+ * run-event store, plain binds none. Looked up as `slice2:<name>`.
+ */
+const SLICE2 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice2-recorded.json", import.meta.url), "utf8")) as Record<string, Recorded & {
+  readonly request: { readonly body?: unknown };
+}>;
+
+/**
  * The answers recorded from Foundry built from Phase 10 slice 5 (fixtures/foundry-slice5-recorded.json): supervisors, their
  * composition runs and worker waits on both identity paths, with a delegating provider stub; looked up as `slice5:<name>`.
  */
@@ -55,11 +70,14 @@ const SLICE5 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice5-recor
   readonly request: { readonly body?: unknown };
 }>;
 
-/** Lookup helper: one recorded answer by name (`slice3:`, `slice4:` and `slice5:` for those slices' recordings). */
+/** The recordings looked up by a `slice<n>:` prefix, by that prefix. */
+const BY_PREFIX: Readonly<Record<string, Readonly<Record<string, Recorded & { readonly request: { readonly body?: unknown } }>>>> =
+  { slice2: SLICE2, slice3: SLICE3, slice4: SLICE4, slice5: SLICE5 };
+
+/** Lookup helper: one recorded answer by name (`slice2:`, `slice3:`, `slice4:` and `slice5:` for those slices' recordings). */
 function recorded(name: string): Recorded & { readonly request: { readonly body?: unknown } } {
-  const entry = name.startsWith("slice3:") ? SLICE3[name.slice("slice3:".length)]
-    : name.startsWith("slice4:") ? SLICE4[name.slice("slice4:".length)]
-    : name.startsWith("slice5:") ? SLICE5[name.slice("slice5:".length)] : RECORDED[name];
+  const colon = name.indexOf(":");
+  const entry = colon < 0 ? RECORDED[name] : BY_PREFIX[name.slice(0, colon)]?.[name.slice(colon + 1)];
   assert.ok(entry, `recorded fixture ${name}`);
   return entry;
 }
@@ -324,6 +342,236 @@ describe("composition editing (wave 4)", () => {
   });
 });
 
+describe("durable views (wave 2)", () => {
+  /** A client over one recorded slice-2 answer, on the recording's identity path. */
+  function client2(name: string) {
+    const replayed = replay(`slice2:${name}`);
+    // Wave 2's deployments with identity in the contract: secured, and lead (no event store).
+    const secured = name.startsWith("secured.") || name.startsWith("lead.");
+    return { ...replayed, client: createFoundryClient({ baseUrl: "https://foundry.test", fetch: replayed.fetch, tenantId: "tenant-air", userId: "operator",
+      ...(secured ? { getAccessToken: async () => "token-2" } : {}) }) };
+  }
+  /** The request body a recording sent. */
+  const sentBody = (name: string) => recorded(`slice2:${name}`).request.body as Record<string, string> & { readonly signal: Record<string, unknown> };
+  type Call = [string, (client: ReturnType<typeof createFoundryClient>, body: ReturnType<typeof sentBody>) => Promise<unknown>];
+
+  /** Every call made the way the recording made it: same method, path and body, and the recorded answer decoded as is. */
+  async function checkCalls(cases: readonly Call[]) {
+    for (const [name, invoke] of cases) {
+      const { client, sent } = client2(name);
+      const expected = recorded(`slice2:${name}`);
+      assert.deepEqual(await invoke(client, sentBody(name)), expected.body, name);
+      assert.equal(decodeURIComponent(sent[0]!.url), `https://foundry.test${expected.request.path}`, name);
+      assert.equal(sent[0]?.init?.method, expected.request.method, name);
+      if (expected.request.body !== undefined) assert.deepEqual(JSON.parse(String(sent[0]?.init?.body)), expected.request.body, name);
+      const trusted = name.startsWith("open.") || name.startsWith("plain.");
+      assert.equal(sent[0]?.init?.headers?.["X-Unfurl-Tenant"], trusted ? "tenant-air" : undefined, name);
+    }
+  }
+
+  it("reads waits and approvals, and sends each decision to its route with its body, on both identity paths", async () => {
+    for (const path of ["secured", "open"] as const) {
+      await checkCalls([
+        [`${path}.waits.pending`, client => client.waits({ limit: 50 })],
+        [`${path}.waits.approvalOnly`, client => client.waits({ limit: 50, kind: ["APPROVAL"] })],
+        [`${path}.waits.harnessResolved`, client => client.waits({ limit: 50, kind: ["CLARIFICATION", "ESCALATION"] })],
+        [`${path}.approvals.pending`, client => client.approvals({ status: "PENDING", limit: 500 })],
+        [`${path}.approvals.approved`, client => client.approvals({ status: "APPROVED", limit: 500 })],
+        [`${path}.resolveApproval.approve`, (client, body) => client.resolveApproval(body.approvalId!, "APPROVE")],
+        [`${path}.resolveApproval.deny`, (client, body) => client.resolveApproval(body.approvalId!, "DENY")],
+        [`${path}.resolveApproval.harnessChild`, (client, body) => client.resolveApproval(body.approvalId!, "APPROVE")],
+        [`${path}.resolveApproval.harnessChildDeny`, (client, body) => client.resolveApproval(body.approvalId!, "DENY")],
+        [`${path}.cancelAgent`, (client, body) => client.cancelAgent(body.runId!)],
+        [`${path}.cancelHarness`, (client, body) => client.cancelHarness(body.runId!)],
+        [`${path}.resumeHarness.clarification`, (client, body) => client.resumeHarness(body.runId!, body.signal)],
+        [`${path}.resumeHarness.escalation`, (client, body) => client.resumeHarness(body.runId!, body.signal)],
+        [`${path}.resumeComposition.retry`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RETRY")],
+        [`${path}.resumeComposition.fail`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "FAIL")],
+        [`${path}.resumeComposition.abandon`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "FAIL")],
+        // Continuing a tool call, granting a harness's own approval, a child's RESUME and a RETAKE that takes the activation
+        // over: without identity no permission is checked, continuations included (Foundry slice 5).
+        [`${path}.continueAgentTool`, (client, body) => client.continueAgentTool({ runId: body.runId!, phaseId: body.phaseId!,
+          toolCallId: body.toolCallId!, approvalId: body.approvalId! })],
+        [`${path}.continueHarnessTool`, (client, body) => client.continueHarnessTool(body.harnessRunId!, { runId: body.runId!,
+          phaseId: body.phaseId!, toolCallId: body.toolCallId!, approvalId: body.approvalId! })],
+        [`${path}.approveHarness`, (client, body) => client.approveHarness(body.runId!, body.waitRef!)],
+        [`${path}.resumeHarness.approval`, (client, body) => client.resumeHarness(body.runId!, body.signal)],
+        [`${path}.resumeComposition.resume`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RESUME")],
+        [`${path}.resumeComposition.retake`, (client, body) => client.resolveCompositionWait(body.runId!, body.waitRef!, "RETAKE")]
+      ]);
+      // The harness grant's token is in its answer only, and the resume that follows sends it.
+      const grant = recorded(`slice2:${path}.approveHarness`).body as { approvalToken: string };
+      assert.match(grant.approvalToken, /^[0-9a-f]{64}$/, path);
+      assert.equal(sentBody(`${path}.resumeHarness.approval`).signal.approvalToken, grant.approvalToken, path);
+    }
+  });
+
+  it("continues a supervisor whose worker finished, and a harness whose child supervisor's worker did, on both identity paths", async () => {
+    for (const path of ["secured", "open"] as const) {
+      await checkCalls([
+        [`${path}.waits.worker`, client => client.waits({ limit: 50, kind: ["WORKER", "APPROVAL"] })],
+        [`${path}.waits.workerFinished`, client => client.waits({ limit: 50, kind: ["WORKER"] })],
+        [`${path}.continueWorker`, (client, body) => client.continueWorker({ runId: body.runId!, phaseId: body.phaseId!, toolCallId: body.toolCallId! })]
+      ]);
+      // A worker wait names no approval: the body is exactly the run, the phase and the tool call.
+      assert.deepEqual(Object.keys(sentBody(`${path}.continueWorker`)).sort(), ["phaseId", "runId", "toolCallId"], path);
+    }
+    // A harness's: lead with identity, plain without.
+    for (const path of ["lead", "plain"] as const) {
+      await checkCalls([
+        [`${path}.waits.harnessWorker`, client => client.waits({ limit: 50 })],
+        [`${path}.waits.harnessWorkerFinished`, client => client.waits({ limit: 50, kind: ["WORKER"] })],
+        [`${path}.continueHarnessWorker`, (client, body) => client.continueHarnessWorker(body.runId!)]
+      ]);
+      assert.deepEqual(Object.keys(sentBody(`${path}.continueHarnessWorker`)), ["runId"], path);
+    }
+  });
+
+  it("types each refused worker continuation: not finished yet, and stale", async () => {
+    type Invoke = (client: ReturnType<typeof createFoundryClient>, body: ReturnType<typeof sentBody>) => Promise<unknown>;
+    const agent: Invoke = (client, body) => client.continueWorker({ runId: body.runId!, phaseId: body.phaseId!, toolCallId: body.toolCallId! });
+    const harness: Invoke = (client, body) => client.continueHarnessWorker(body.runId!);
+    const cases: readonly (readonly [string, number, string, string, Invoke])[] = [
+      ["secured.continueWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.agent.resume", agent],
+      ["open.continueWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.agent.resume", agent],
+      ["secured.continueWorker.stale", 409, "WAIT_ALREADY_RESOLVED", "foundry.agent.resume", agent],
+      ["open.continueWorker.stale", 409, "WAIT_ALREADY_RESOLVED", "foundry.agent.resume", agent],
+      ["lead.continueHarnessWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.harness.resume", harness],
+      ["plain.continueHarnessWorker.notFinished", 409, "WORKER_NOT_FINISHED", "foundry.harness.resume", harness],
+      // A harness that no longer waits has no wait to continue.
+      ["lead.continueHarnessWorker.stale", 404, "WAIT_NOT_FOUND", "foundry.harness.resume", harness],
+      ["plain.continueHarnessWorker.stale", 404, "WAIT_NOT_FOUND", "foundry.harness.resume", harness]
+    ];
+    for (const [name, status, code, permission, invoke] of cases) {
+      const { client } = client2(name);
+      await assert.rejects(invoke(client, sentBody(name)), (error: unknown) => {
+        assert.ok(error instanceof FoundryApiError, name);
+        assert.equal(error.status, status, name);
+        assert.equal(error.code, code, name);
+        assert.equal(error.reason, (recorded(`slice2:${name}`).body as { error: string }).error, name);
+        assert.equal(error.permission, permission, name);
+        return true;
+      });
+    }
+  });
+
+  it("decodes the drill-down identifiers of stored events: a task's agent run, and a supervisor's worker", async () => {
+    for (const path of ["secured", "open"] as const) {
+      const { client: compositions } = client2(`${path}.compositionHistory.supervised`);
+      const composition = await compositions.compositionHistory(runIdOf(`slice2:${path}.compositionHistory.supervised`), { limit: 200 });
+      assert.ok(isEventHistory(composition) && composition.run !== null, path);
+      const task = composition.run.tasks[0]!;
+      const started = composition.events.find(event => event.type === "TASK_CHANGED" && event.data.transition === "COMPOSITION_TASK_STARTED");
+      assert.equal(started?.data.childRunId, task.childRunId, `${path}: the task's events and its run summary name the same agent run`);
+      assert.equal(started?.data.activationId, task.activationId, path);
+
+      const { client: agents } = client2(`${path}.agentHistory.supervisorContinued`);
+      const supervisor = await agents.agentHistory(runIdOf(`slice2:${path}.agentHistory.supervisorContinued`), { limit: 200 });
+      assert.ok(isEventHistory(supervisor), path);
+      const delegations = supervisor.events.filter(event => event.type === "DELEGATION_CHANGED");
+      // Started, completed waiting on its worker, then adopted by continue-worker: started and completed again, one worker run.
+      assert.deepEqual(delegations.map(event => [event.data.status, event.data.outcome ?? null]),
+        [["STARTED", null], ["COMPLETED", "WAITING"], ["STARTED", null], ["COMPLETED", "SUCCEEDED"]], path);
+      assert.equal(new Set(delegations.map(event => event.data.childRunId)).size, 1, path);
+      assert.ok(delegations.every(event => event.data.workerRef === "approval-agent@1.0.0"), path);
+    }
+  });
+
+  it("names the trusted caller in a composition decision's body only without identity", async () => {
+    assert.equal(sentBody("secured.resumeComposition.retry").context, undefined);
+    assert.deepEqual(sentBody("open.resumeComposition.retry").context, { tenantId: "tenant-air", userId: "operator" });
+  });
+
+  it("types each refused decision with Foundry's code, reason and the route's permission", async () => {
+    const cases = [
+      ["resolveApproval.stale", 409, "CONFLICT", "foundry.approval.resolve", (client: ReturnType<typeof createFoundryClient>, body: ReturnType<typeof sentBody>) =>
+        client.resolveApproval(body.approvalId!, "APPROVE")],
+      ["resumeComposition.invalid", 400, "WAIT_DECISION_INVALID", "foundry.composition.resume", (client: ReturnType<typeof createFoundryClient>, body: ReturnType<typeof sentBody>) =>
+        client.resolveCompositionWait(body.runId!, body.waitRef!, "RETAKE")],
+      ["resumeComposition.stale", 409, "WAIT_ALREADY_RESOLVED", "foundry.composition.resume", (client: ReturnType<typeof createFoundryClient>, body: ReturnType<typeof sentBody>) =>
+        client.resolveCompositionWait(body.runId!, body.waitRef!, "FAIL")],
+      ["resumeComposition.fenceUnavailable", 409, "FENCE_UNAVAILABLE", "foundry.composition.resume", (client: ReturnType<typeof createFoundryClient>, body: ReturnType<typeof sentBody>) =>
+        client.resolveCompositionWait(body.runId!, body.waitRef!, "RETAKE")]
+    ] as const;
+    for (const path of ["secured", "open"] as const) {
+      for (const [suffix, status, code, permission, invoke] of cases) {
+        const name = `${path}.${suffix}`;
+        const { client } = client2(name);
+        await assert.rejects(invoke(client, sentBody(name)), (error: unknown) => {
+          assert.ok(error instanceof FoundryApiError, name);
+          assert.equal(error.status, status, name);
+          assert.equal(error.code, code, name);
+          assert.equal(error.reason, (recorded(`slice2:${name}`).body as { error: string }).error, name);
+          assert.equal(error.permission, permission, name);
+          return true;
+        });
+      }
+    }
+  });
+
+  it("decodes histories by source: every completeness state recorded from stored events, and checkpoints without the store", async () => {
+    const expectations = [
+      ["secured.agentHistory.waiting", "OPEN", []],
+      ["secured.agentHistory.completed", "COMPLETE", []],
+      ["secured.compositionHistory.recovered", "OPEN", ["RECOVERY"]],
+      ["secured.compositionHistory.abandoned", "INCOMPLETE", ["RECOVERY"]],
+      ["open.compositionHistory.failedByDecision", "COMPLETE", []]
+    ] as const;
+    for (const [name, completeness, reasons] of expectations) {
+      const composition = name.includes("composition");
+      const { client } = client2(name);
+      const history: FoundryHistory<{ readonly runId: string }> = composition
+        ? await client.compositionHistory(runIdOf(`slice2:${name}`), { limit: 200 })
+        : await client.agentHistory(runIdOf(`slice2:${name}`), { limit: 200 });
+      assert.ok(isEventHistory(history), name);
+      assert.equal(history.completeness, completeness, name);
+      assert.deepEqual(history.details.map(detail => detail.reason), reasons, name);
+      assert.ok(history.run !== null && history.run.runId === runIdOf(`slice2:${name}`), `${name}: the run is on the page`);
+      assert.ok(history.events.length > 0 && history.events.every(event => typeof event.type === "string" && typeof event.epoch === "number"), name);
+    }
+    const { client } = client2("plain.agentHistory");
+    const checkpoint = await client.agentHistory(runIdOf("slice2:plain.agentHistory"), { limit: 200 });
+    assert.ok(!isEventHistory(checkpoint));
+    assert.equal(checkpoint.completeness, null);
+    assert.ok(checkpoint.timeline.length > 0);
+  });
+
+  it("names the permissions Foundry checks underneath a route, and only for the routes that have them", () => {
+    assert.deepEqual(permissionsUnderneath("/management/harness/continue-tool"), ["foundry.agent.resume"]);
+    // A harness's worker continuation runs the agent worker continuation, which Foundry checks with the same permission.
+    assert.deepEqual(permissionsUnderneath("/management/harness/continue-worker"), ["foundry.agent.resume"]);
+    for (const route of ["/management/agents/continue-tool", "/management/agents/continue-worker", "/management/harness/resume",
+      "/compositions/resume", "/nowhere"]) {
+      assert.deepEqual(permissionsUnderneath(route), [], route);
+    }
+    // A refusal of the harness continuation (derived: Foundry's 403 envelope, which says only "operation is not permitted").
+    const denied = new FoundryApiError("POST /management/harness/continue-tool: 403", 403, { error: "operation is not permitted", code: "FORBIDDEN" },
+      "continueHarnessTool", FOUNDRY_OPERATIONS.continueHarnessTool.permission);
+    assert.deepEqual(denied.underneath, ["foundry.agent.resume"]);
+    assert.equal(foundryErrorMessage(denied),
+      "Not permitted: this needs the foundry.harness.resume permission, and foundry.agent.resume, which Foundry also checks: operation is not permitted");
+  });
+
+  it("knows whether a profile serves the waits list, from its routes", () => {
+    for (const name of ["slice2:secured.profile", "slice2:open.profile", "slice2:plain.profile"]) {
+      assert.ok(servesWaits(recorded(name).body as FoundryProfile), name);
+    }
+    // A slice-1 Foundry lists no waits.
+    assert.ok(!servesWaits(recorded("secured.profile").body as FoundryProfile));
+  });
+
+  it("offers the WORKER filter only to a Foundry that runs supervisors, which would otherwise refuse the kind", () => {
+    for (const name of ["slice2:secured.profile", "slice2:open.profile", "slice2:plain.profile", "slice2:lead.profile"]) {
+      assert.deepEqual(servedWaitKinds(recorded(name).body as FoundryProfile), FOUNDRY_WAIT_KINDS, name);
+    }
+    for (const name of ["slice4:secured.profile", "slice4:open.profile"]) {
+      const kinds = servedWaitKinds(recorded(name).body as FoundryProfile);
+      assert.ok(!kinds.includes("WORKER"), name);
+      assert.equal(kinds.length, FOUNDRY_WAIT_KINDS.length - 1, name);
+    }
+  });
+});
+
 describe("supervisors (wave 5)", () => {
   /** A client over one recorded slice-5 answer, on the recording's identity path. */
   function client5(name: string) {
@@ -335,11 +583,15 @@ describe("supervisors (wave 5)", () => {
   it("decodes a task's agent run, an agent tool's worker run and a worker wait, on both identity paths", async () => {
     for (const path of ["secured", "open"] as const) {
       const composition = await client5(`${path}.history.supervised`).compositionHistory(runIdOf(`slice5:${path}.history.supervised`), { limit: 200 });
-      const task = composition.run.tasks[0]!;
+      // Wave 5's recordings are CHECKPOINT histories, whose run summary is always read.
+      const run = composition.run;
+      assert.ok(run !== null, path);
+      const task = run.tasks[0]!;
       assert.equal(task.taskId, "supervise", path);
-      assert.ok(task.childRunId && task.activationId?.startsWith(`${composition.run.runId}/a`), path);
+      assert.ok(task.childRunId && task.activationId?.startsWith(`${run.runId}/a`), path);
 
       const supervisor = await client5(`${path}.agentHistory.supervisor`).agentHistory(task.childRunId, { limit: 200 });
+      assert.ok(supervisor.source === "CHECKPOINT", path);
       const calls = supervisor.timeline.filter(entry => entry.type === "CALL" && entry.delegation !== undefined);
       assert.equal(calls.length, 1, path);
       const delegation = calls[0]!.type === "CALL" ? calls[0]!.delegation! : undefined;
@@ -370,14 +622,12 @@ describe("supervisors (wave 5)", () => {
 });
 
 describe("route table", () => {
-  it("matches Foundry's served OpenAPI (slices 4 and 5): every method, path and permission", () => {
-    for (const recording of ["slice4:secured.openapi", "slice5:secured.openapi"]) {
-      const openapi = recorded(recording).body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
-      for (const [name, operation] of Object.entries(FOUNDRY_OPERATIONS)) {
-        const documented = openapi.paths[operation.path]?.[operation.method.toLowerCase()];
-        assert.ok(documented, `${recording} ${name}: ${operation.method} ${operation.path} is served`);
-        assert.equal(documented["x-dcp-permission"], operation.permission, `${recording} ${name}`);
-      }
+  it("matches Foundry's served OpenAPI (Foundry master: slices 2 to 5, the EVENTS history's run): every method, path and permission", () => {
+    const openapi = recorded("slice2:secured.openapi").body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
+    for (const [name, operation] of Object.entries(FOUNDRY_OPERATIONS)) {
+      const documented = openapi.paths[operation.path]?.[operation.method.toLowerCase()];
+      assert.ok(documented, `${name}: ${operation.method} ${operation.path} is served`);
+      assert.equal(documented["x-dcp-permission"], operation.permission, name);
     }
   });
 

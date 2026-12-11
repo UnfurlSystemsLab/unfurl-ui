@@ -1,5 +1,7 @@
 import { Link } from "react-router-dom";
-import { foundryErrorMessage, instantToDate, type FoundryHistory, type FoundryInstant, type FoundryStageView } from "@unfurl/foundry-client";
+import { foundryErrorMessage, instantToDate, type FoundryCheckpointHistory, type FoundryEventHistory, type FoundryHistory,
+  type FoundryInstant, type FoundryStageView, type FoundryStoredEvent } from "@unfurl/foundry-client";
+import { completenessSentence, eventDataPairs, reasonWords } from "./events.js";
 import { agentPath, runPath } from "./paths.js";
 import { stageLabel } from "./views.js";
 
@@ -21,8 +23,11 @@ export function FailureNotice({ error, action }: { readonly error: unknown; read
   return <p className="foundry-error" role="alert">{action ? `${action}: ` : ""}{foundryErrorMessage(error)}</p>;
 }
 
-/** The note a checkpoint-sourced history carries (LLD 6 and 9.4): per-event detail is not kept in this assembly. */
-export function HistorySourceNote({ history }: { readonly history: Pick<FoundryHistory<unknown>, "source" | "completeness"> }) {
+/**
+ * What a history's source says (LLD 6, 9.4 and 13.5): a checkpoint history carries the note that per-event detail is not
+ * kept in this assembly; a stored-event history always shows its completeness.
+ */
+export function HistorySourceNote({ history }: { readonly history: FoundryHistory<unknown> }) {
   if (history.source === "CHECKPOINT") {
     return (
       <p className="foundry-note" role="note">
@@ -30,7 +35,95 @@ export function HistorySourceNote({ history }: { readonly history: Pick<FoundryH
       </p>
     );
   }
-  return <p className="foundry-note" role="note">History from stored events; completeness: {history.completeness ?? "not stated"}.</p>;
+  return <CompletenessPanel history={history} />;
+}
+
+/**
+ * The completeness of a stored-event history (LLD 13.5): `COMPLETE` quietly, `OPEN` as a run still in progress, and
+ * `INCOMPLETE` as an alert. Every gap Foundry lists (an `OPEN` run's closed epochs too) is a row with its epoch, counted and
+ * stored numbers, and its reason in words.
+ */
+export function CompletenessPanel({ history }: { readonly history: Pick<FoundryEventHistory<unknown>, "completeness" | "details"> }) {
+  const incomplete = history.completeness === "INCOMPLETE";
+  return (
+    <section className={`foundry-panel foundry-completeness foundry-completeness-${history.completeness.toLowerCase()}`} aria-label="Completeness">
+      <p className={incomplete ? "foundry-error" : "foundry-note"} role={incomplete ? "alert" : "note"}>
+        History from stored events. {completenessSentence(history.completeness)}
+      </p>
+      {history.details.length > 0 && (
+        <table className="foundry-table">
+          <caption>Gaps</caption>
+          <thead><tr><th scope="col">Epoch</th><th scope="col">Counted</th><th scope="col">Stored</th><th scope="col">Reason</th></tr></thead>
+          <tbody>
+            {history.details.map((detail, index) => (
+              <tr key={`${detail.epoch ?? "run"}:${index}`}>
+                <th scope="row">{detail.epoch === null ? "the whole run" : detail.epoch}</th>
+                <td>{detail.counted === null ? "unknown" : detail.counted}</td>
+                <td>{detail.stored}</td>
+                <td>{detail.reason ? `${detail.reason}: ` : ""}{reasonWords(detail)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The notice of a history retention removed (`410 HISTORY_EXPIRED`, LLD 13.3); for an agent the run itself is still shown
+ * from its run route.
+ */
+export function ExpiredHistoryNotice({ runStillShown }: { readonly runStillShown: boolean }) {
+  return (
+    <p className="foundry-note" role="note">
+      This run's events were removed by retention (HISTORY_EXPIRED){runStillShown ? "; the run itself is still shown." : "."}
+    </p>
+  );
+}
+
+/**
+ * A stored-event history's events in position order: when, the position, the type and the allow-listed data as `name value`
+ * pairs. A task's or worker's run (`childRunId`) links that agent run, and a worker (`workerRef`) its agent (LLD 13.5).
+ */
+export function EventsTable({ history }: { readonly history: Pick<FoundryEventHistory<unknown>, "events"> }) {
+  return (
+    <table className="foundry-table">
+      <caption>Events ({history.events.length})</caption>
+      <thead><tr><th scope="col">When</th><th scope="col">Position</th><th scope="col">Event</th><th scope="col">Detail</th></tr></thead>
+      <tbody>
+        {history.events.map(event => (
+          <tr key={event.id}>
+            <td><When at={event.occurredAt} /></td>
+            <td>{event.epoch}:{event.index}</td>
+            <td>{event.type}</td>
+            <td><EventData event={event} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** One event's data pairs, separated by commas, with the identifiers that open a run or an agent linked. */
+function EventData({ event }: { readonly event: FoundryStoredEvent }) {
+  return <>{eventDataPairs(event).map((pair, index) => (
+    <span key={pair.key}>{index > 0 ? ", " : ""}{pair.key}{" "}
+      {pair.opens === "agent-run" ? <Link to={runPath("agent", pair.value)}>{pair.value}</Link>
+        : pair.opens === "agent" ? <Link to={agentPath(pair.value)}>{pair.value}</Link> : pair.value}</span>
+  ))}</>;
+}
+
+/**
+ * The record under a run's picture, by source (LLD 13.5): a checkpoint history's counters and timeline, or a stored-event
+ * history's events.
+ */
+export function HistoryRecord({ history }: { readonly history: FoundryHistory<unknown> }) {
+  if (history.source === "EVENTS") return <EventsTable history={history} />;
+  return <>
+    <CountersTable counters={history.counters} />
+    <TimelineTable history={history} />
+  </>;
 }
 
 /** Every stage with its settings summary and availability, so nothing in the picture is only in the picture. */
@@ -60,7 +153,7 @@ export function When({ at }: { readonly at: FoundryInstant | null }) {
 }
 
 /** The run's counters: checkpoints written, external calls by kind, and calls by outcome. */
-export function CountersTable({ counters }: { readonly counters: FoundryHistory<unknown>["counters"] }) {
+export function CountersTable({ counters }: { readonly counters: FoundryCheckpointHistory<unknown>["counters"] }) {
   const rows: [string, string][] = [
     ["Checkpoints", String(counters.checkpoints)],
     ...Object.entries(counters.calls).map(([kind, count]): [string, string] => [`${kind} calls`, String(count)]),
@@ -78,7 +171,7 @@ export function CountersTable({ counters }: { readonly counters: FoundryHistory<
  * The run's timeline in time order: checkpoints with their items' statuses, and external calls with their outcome. An agent
  * tool's call whose worker started names the worker and links its run (LLD 12.6).
  */
-export function TimelineTable({ history }: { readonly history: FoundryHistory<unknown> }) {
+export function TimelineTable({ history }: { readonly history: FoundryCheckpointHistory<unknown> }) {
   return (
     <table className="foundry-table">
       <caption>Timeline ({history.timeline.length} entries)</caption>

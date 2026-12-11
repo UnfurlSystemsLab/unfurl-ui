@@ -11,19 +11,30 @@
 // the Foundries are built from Phase 10 slice 5: on each mount the gate creates a supervisor agent <name>-lead whose agent
 // tool is UNFURL_FOUNDRY_AGENT, builds a SUPERVISOR composition on it in the editor, runs it, and follows the run down to its
 // worker's run; their model provider must call an agent tool it is offered (the wave 5 recordings' delegating provider stub
-// does). Configuration (all required, nothing is defaulted):
+// does). Both also bind a run-event store (wave 2, LLD 13.6: Foundry master, with the EVENTS history's run and slice 5's
+// trusted network for the open path's tool continuations): their runs are drawn from stored events with their completeness,
+// and on each mount the waits screen resolves a real approval wait, then a supervisor's worker wait: a supervisor agent
+// <name>-waiting-lead, whose agent tool is UNFURL_FOUNDRY_APPROVAL_AGENT, waits on its worker; the worker's approval is
+// resolved and continued, then the supervisor is continued at agents/continue-worker. The read-only Foundry binds no event
+// store, so wave 1's checkpoint note is checked there. Configuration (all required, nothing is defaulted):
 //   UNFURL_FOUNDRY_SECURED_URL   a Foundry whose contract has identity (secured profile)
 //   UNFURL_FOUNDRY_SECURED_TOKEN a bearer token it accepts for the tenant, with the discover, read, start and create
 //                                permissions for agents and for compositions (foundry.composition.discover, .create,
-//                                .start and .read among them), and agent:<UNFURL_FOUNDRY_AGENT>, the permission of the
-//                                supervisor's agent tool
+//                                .start and .read among them), and foundry.wait.read, foundry.approval.read,
+//                                foundry.approval.resolve and foundry.agent.resume for the waits screen, and
+//                                agent:<UNFURL_FOUNDRY_AGENT> and agent:<UNFURL_FOUNDRY_APPROVAL_AGENT>, the permissions of
+//                                the supervisors' agent tools
 //   UNFURL_FOUNDRY_OPEN_URL      a Foundry whose contract has no identity (runtime profile)
-//   UNFURL_FOUNDRY_READONLY_URL  a Foundry without identity whose composition binds neither definition store, so agents
-//                                and compositions are both read-only there
+//   UNFURL_FOUNDRY_READONLY_URL  a Foundry without identity whose composition binds neither definition store nor a
+//                                run-event store, so agents and compositions are both read-only there and its runs are
+//                                drawn from checkpoints
 //   UNFURL_FOUNDRY_TENANT        the tenant the token names, and the tenant sent to the open Foundry
 //   UNFURL_FOUNDRY_AGENT         an agent both serve (exact id@version); its output carries assistantMessage, which the
-//                                gate's router branches on
+//                                gate's router branches on, and the agents the gate creates run on its default model
 //   UNFURL_FOUNDRY_COMPOSITION   a GRAPH composition both serve (exact id@version)
+//   UNFURL_FOUNDRY_APPROVAL_AGENT an agent the secured and open Foundries serve (exact id@version) whose only tool needs
+//                                approval, so each run of it waits once for that approval, and so does a supervisor
+//                                delegating to it
 // Run after `npm run typecheck` (the manifest is read from the compiled webapp): npm run test:browser:foundry
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
@@ -45,9 +56,12 @@ const READONLY = setting("UNFURL_FOUNDRY_READONLY_URL").replace(/\/+$/, "");
 const TENANT = setting("UNFURL_FOUNDRY_TENANT");
 const AGENT = setting("UNFURL_FOUNDRY_AGENT");
 const COMPOSITION = setting("UNFURL_FOUNDRY_COMPOSITION");
+const APPROVAL_AGENT = setting("UNFURL_FOUNDRY_APPROVAL_AGENT");
 const USER = "operator";
 const BANNER = "This Foundry is unauthenticated: it trusts the network, and requests name the tenant and user in headers.";
 const CHECKPOINT_NOTE = "Per-event detail is not kept in this assembly: this run is drawn from its checkpoints.";
+/** The completeness of a finished run's stored events (LLD 13.5). */
+const COMPLETE_HISTORY = "History from stored events. Every event of this run is stored.";
 
 const { foundryWebappManifest } = await import(pathToFileURL(resolve("apps/foundry-webapp/dist/manifest.js")).href);
 
@@ -157,22 +171,80 @@ async function checkScreens(page, root, runs, identity) {
   await page.locator("g.foundry-node-task").first().waitFor();
   assert.equal(await page.locator("g.foundry-node-gate").count(), 1, "the canvas draws the output gate");
 
-  // The agent run, opened from the Console by its id, drawn from its checkpoints until it is terminal.
-  await page.goto(root);
-  await page.getByLabel("Run id").fill(runs.agentRun);
-  await page.getByRole("button", { name: "Open run" }).click();
-  await page.getByText(CHECKPOINT_NOTE).waitFor();
+  // The agent run, opened from the Console by its id, drawn from its stored events until it is terminal.
+  await openRun(page, root, runs.agentRun, "agent");
   await page.locator(".foundry-run-status", { hasText: /Status: (COMPLETED|FAILED|CANCELLED)/ }).waitFor({ timeout: 60_000 });
-  await page.getByText(/Timeline \(\d+ entries\)/).waitFor();
+  await page.getByText(COMPLETE_HISTORY).waitFor();
+  await page.getByText(/Events \(\d+\)/).waitFor();
+  assert.equal(await page.getByText(CHECKPOINT_NOTE).count(), 0, "a Foundry with an event store does not draw from checkpoints");
 
   // The composition run, drawn from its history with each task's status.
-  await page.goto(root);
-  await page.getByLabel("Run id").fill(runs.compositionRun);
-  await page.getByLabel("Kind").selectOption("composition");
-  await page.getByRole("button", { name: "Open run" }).click();
-  await page.getByText(CHECKPOINT_NOTE).waitFor();
+  await openRun(page, root, runs.compositionRun, "composition");
   await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  await page.getByText(COMPLETE_HISTORY).waitFor();
   await page.locator("g.foundry-node-task.foundry-status-completed").first().waitFor();
+}
+
+/** Opens a run from the Console's home by its id and kind. */
+async function openRun(page, root, runId, kind) {
+  await page.goto(root);
+  await page.getByLabel("Run id").fill(runId);
+  if (kind === "composition") await page.getByLabel("Kind").selectOption("composition");
+  await page.getByRole("button", { name: "Open run" }).click();
+}
+
+/**
+ * The waits screen (LLD 13.4, wave 2) against a real Foundry with an event store: a run of the approval agent waits for its
+ * tool's approval; the run's page links to the waits screen; the run's wait is found in the list (reading further pages
+ * when there are more), approved at approvals/resolve, offered again as CONTINUE once the list is read again, and
+ * continued; the run then completes and its history is COMPLETE with its events. The decisions are checked in Foundry too.
+ */
+async function checkWaits(page, root, base, identity) {
+  const runId = await startRun(base, identity, "/management/agents/start", { agentRef: APPROVAL_AGENT, input: { userMessage: "wave 2 browser gate" } });
+  const run = await foundryCall(base, identity, "GET", `/management/agents/runs/${encodeURIComponent(runId)}`);
+  assert.equal(run.status, "WAITING", `the approval agent's run waits for its tool's approval (${JSON.stringify(run.status)})`);
+
+  // The waiting run shows its approval step from stored events, and links to the waits screen.
+  await openRun(page, root, runId, "agent");
+  await page.getByText("History from stored events. The run is still in progress: its history is not complete yet.").waitFor();
+  await page.getByText(/Tool step: waiting for approval of /).waitFor();
+  await page.getByRole("note").getByRole("link", { name: "waits screen", exact: true }).click();
+  await page.getByRole("heading", { name: "Open waits" }).waitFor();
+
+  const item = page.getByRole("listitem", { name: `APPROVAL wait of run ${runId}`, exact: true });
+  await findWait(page, item);
+  await item.getByText("Resolved at /management/approvals/resolve, with the foundry.approval.resolve permission.").waitFor();
+  await item.getByRole("button", { name: "APPROVE", exact: true }).click();
+  await page.getByRole("status").getByText(/^APPROVE sent for the APPROVAL wait of run .+: approval .+ is now APPROVED\.$/).waitFor();
+  await findWait(page, item);
+  await item.getByText("Resolved at /management/agents/continue-tool, with the foundry.agent.resume permission.").waitFor();
+  await item.getByRole("button", { name: "CONTINUE", exact: true }).click();
+  await page.getByRole("status").getByText(`CONTINUE sent for the APPROVAL wait of run ${runId}: run ${runId} is now COMPLETED.`).waitFor();
+  // The list read again after the decision no longer holds the wait.
+  await page.getByText("Loading the waits…").waitFor({ state: "detached" });
+  assert.equal(await item.count(), 0, "the wait is gone once the run completed");
+
+  // The run in the Console: completed, its history complete, with the approval and the call among its events.
+  await openRun(page, root, runId, "agent");
+  await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  await page.getByText(COMPLETE_HISTORY).waitFor();
+  await page.getByText(/No tool step is open\. Tool calls: 1, failed: 0\./).waitFor();
+  const history = await foundryCall(base, identity, "GET", `/management/agents/runs/${encodeURIComponent(runId)}/events?limit=200`);
+  assert.equal(history.completeness, "COMPLETE");
+  assert.deepEqual(history.events.filter(event => event.type === "TOOL_CHANGED").map(event => event.data.status), ["APPROVAL_REQUIRED", "CALLED", "COMPLETED"]);
+}
+
+/** Waits for a wait's item in the list, reading the next page while Foundry has more and the item is not listed yet. */
+async function findWait(page, item) {
+  await page.locator(".foundry-wait-list, .foundry-note").first().waitFor();
+  for (;;) {
+    if (await item.count() > 0) return item.waitFor();
+    const more = page.getByRole("button", { name: "Load more", exact: true });
+    assert.ok(await more.count() > 0, "the run's wait is listed");
+    const listed = await page.locator(".foundry-wait").count();
+    await more.click();
+    await page.waitForFunction(count => document.querySelectorAll(".foundry-wait").length > count, listed);
+  }
 }
 
 /** The editor's field (or group) for one JSON Pointer: every field carries the pointer it edits (LLD 10.4). */
@@ -214,6 +286,11 @@ async function checkEditing(page, root, base, identity, mount) {
   assert.ok(await page.getByRole("button", { name: "Save", exact: true }).isDisabled(), "a draft with issues cannot be saved");
 
   await field(page, "/definition/id").locator("input").fill(id);
+  // The model the gate's own agent runs on: a new agent starts with the first model Foundry lists, and a deployment may
+  // list one that does not answer (a provider kept for failure scenarios), which the gate must not depend on.
+  const agentSource = await foundryCall(base, identity, "GET", `/management/agents/${encodeURIComponent(AGENT)}/definition`);
+  assert.equal(typeof agentSource.definition.defaultModelRef, "string", `${AGENT} names a default model`);
+  await field(page, "/definition/defaultModelRef").locator("select").selectOption(agentSource.definition.defaultModelRef);
   await field(page, "/prompts/main").locator("textarea").fill("You answer briefly.");
   await field(page, CONTEXT_POLICY).locator("input").fill("8192");
   await field(page, CONTEXT_POLICY).locator("select").nth(0).selectOption("true");
@@ -265,8 +342,8 @@ async function checkEditing(page, root, base, identity, mount) {
   await page.getByText("Foundry accepts this draft.").waitFor();
   await page.getByLabel("Run input (JSON)").fill(JSON.stringify({ userMessage: "wave 3 browser gate" }));
   await page.getByRole("button", { name: "Save and run", exact: true }).click();
-  await page.getByText(CHECKPOINT_NOTE).waitFor();
   await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  await page.getByText(COMPLETE_HISTORY).waitFor();
   const agents = await foundryCall(base, identity, "GET", "/management/agents");
   const listed = agents.filter(agent => agent.id === id).map(agent => `${agent.version}:${agent.source}`).sort();
   assert.deepEqual(listed, ["1.0.0:created", "1.1.0:created", "1.2.0:created"], `Foundry lists the three versions of ${id}`);
@@ -317,8 +394,8 @@ async function checkCompositionEditing(page, root, base, identity, mount) {
   // Saved and run: the run opens in the Console, and the routing panel says what the router decided.
   await page.getByLabel("Run input (JSON)").fill(JSON.stringify({ userMessage: "wave 4 browser gate" }));
   await page.getByRole("button", { name: "Save and run", exact: true }).click();
-  await page.getByText(CHECKPOINT_NOTE).waitFor();
   await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  await page.getByText(COMPLETE_HISTORY).waitFor();
   const routing = page.getByRole("region", { name: "Routing" });
   await routing.getByText("Chosen: accept.").waitFor();
   await routing.locator("tr", { hasText: "escalate" }).getByText("not chosen").waitFor();
@@ -370,14 +447,16 @@ async function checkSupervisor(page, root, base, identity, mount) {
   // Saved and run: the composition run links its task's agent run, which lists the worker run it started.
   await page.getByLabel("Run input (JSON)").fill(JSON.stringify({ userMessage: "wave 5 browser gate" }));
   await page.getByRole("button", { name: "Save and run", exact: true }).click();
-  await page.getByText(CHECKPOINT_NOTE).waitFor();
   await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  // These Foundries store events, so the run, its supervisor's and its worker's are drawn from them (wave 2, LLD 13.5).
+  await page.getByText(COMPLETE_HISTORY).waitFor();
   const task = page.getByRole("region", { name: "Canvas" }).locator("tr", { hasText: "supervise" });
   const leadRun = (await task.locator("a").nth(1).innerText()).trim();
   await task.locator("a").nth(1).click();
   await page.getByRole("heading", { name: `Agent run ${leadRun}` }).waitFor();
   const workers = page.getByRole("region", { name: "Workers" });
   await workers.getByRole("link", { name: AGENT, exact: true }).waitFor({ timeout: 60_000 });
+  await workers.getByText("COMPLETED (SUCCEEDED)").waitFor();
   const workerLink = workers.locator("tr", { hasText: AGENT }).locator("a").nth(1);
   const workerRun = (await workerLink.innerText()).trim();
   await workerLink.click();
@@ -387,10 +466,79 @@ async function checkSupervisor(page, root, base, identity, mount) {
 }
 
 /**
- * A Foundry whose composition binds neither definition store: every agent and composition editing entry point shows its
- * read-only reason instead.
+ * A supervisor's worker wait on the waits screen (LLD 13.4, wave 2, Foundry slice 5): a supervisor agent <name>-waiting-lead,
+ * created through Foundry's route, whose only tool is the approval agent's agent tool, so its run waits on its worker and
+ * the worker waits for its tool's approval. The run's Worker wait panel links the waits screen; there the supervisor's WORKER
+ * wait offers only CANCEL, and the worker's own approval is approved and continued; the WORKER wait then offers CONTINUE at
+ * agents/continue-worker, which completes the supervisor, whose Workers panel shows the adopted worker once. The
+ * supervisor's model is the approval agent's own, read from its definition. `mount` names what the check creates.
  */
-async function checkReadOnly(page, root) {
+async function checkWorkerWait(page, root, base, identity, mount) {
+  const lead = `gate-${mount}-${Date.now().toString(36)}-waiting-lead`;
+  const worker = await foundryCall(base, identity, "GET", `/management/agents/${encodeURIComponent(APPROVAL_AGENT)}/definition`);
+  const agentTool = `agent:${APPROVAL_AGENT}`;
+  await foundryCall(base, identity, "POST", "/management/agents", {
+    definition: {
+      id: lead, version: "1.0.0",
+      metadata: { promptTemplateRefs: [lead], contextPolicy: { tokenAllocation: 8192, retainToolResults: true, retainProvenance: false } },
+      phases: [{ id: "act", promptTemplateRef: lead, allowedToolRefs: [agentTool], dependencies: [], maxToolIterations: 1,
+        input: { userMessage: "$.agent.input.userMessage" } }],
+      edges: [], inputSchema: { type: "object", properties: { userMessage: { type: "string" } } },
+      defaultModelRef: worker.definition.defaultModelRef, toolRefs: [agentTool], skillRefs: [], delegationPolicy: { maxDepth: 1 }
+    },
+    prompts: { [lead]: "You delegate the request to your worker, then answer with its result." },
+    tools: []
+  });
+  const runId = await startRun(base, identity, "/management/agents/start", { agentRef: `${lead}@1.0.0`, input: { userMessage: "wave 2 worker gate" } });
+  const run = await foundryCall(base, identity, "GET", `/management/agents/runs/${encodeURIComponent(runId)}`);
+  const workerRun = run.phases.find(phase => phase.toolWait?.waitKind === "WORKER")?.toolWait?.childRunId;
+  assert.ok(run.status === "WAITING" && workerRun, `the supervisor waits on its worker (${JSON.stringify(run.status)})`);
+
+  // The waiting supervisor shows its worker wait, and links the waits screen for its decisions.
+  await openRun(page, root, runId, "agent");
+  const panel = page.getByRole("region", { name: "Worker wait" });
+  await panel.getByRole("link", { name: workerRun, exact: true }).waitFor();
+  await panel.getByRole("link", { name: "Open the waits screen", exact: true }).click();
+  await page.getByRole("heading", { name: "Open waits" }).waitFor();
+
+  // While the worker waits, the supervisor's wait offers only CANCEL; the worker's own approval is resolved first.
+  const supervisorWait = page.getByRole("listitem", { name: `WORKER wait of run ${runId}`, exact: true });
+  await findWait(page, supervisorWait);
+  await supervisorWait.getByText(/^The worker run has its own wait, listed separately: resolve that first\./).waitFor();
+  assert.deepEqual(await supervisorWait.locator(".foundry-actions button").allInnerTexts(), ["CANCEL"]);
+  const workerWait = page.getByRole("listitem", { name: `APPROVAL wait of run ${workerRun}`, exact: true });
+  await findWait(page, workerWait);
+  await workerWait.getByRole("button", { name: "APPROVE", exact: true }).click();
+  await page.getByRole("status").getByText(/^APPROVE sent for the APPROVAL wait of run .+ is now APPROVED\.$/).waitFor();
+  await findWait(page, workerWait);
+  await workerWait.getByRole("button", { name: "CONTINUE", exact: true }).click();
+  await page.getByRole("status").getByText(`CONTINUE sent for the APPROVAL wait of run ${workerRun}: run ${workerRun} is now COMPLETED.`).waitFor();
+
+  // The worker finished: the supervisor's wait now offers CONTINUE, on its own route.
+  await findWait(page, supervisorWait);
+  await supervisorWait.getByText("Resolved at /management/agents/continue-worker, with the foundry.agent.resume permission.").waitFor();
+  await supervisorWait.getByRole("button", { name: "CONTINUE", exact: true }).click();
+  await page.getByRole("status").getByText(`CONTINUE sent for the WORKER wait of run ${runId}: run ${runId} is now COMPLETED.`).waitFor();
+
+  // The supervisor completed with its worker's outcome; the adopted worker is one row.
+  await openRun(page, root, runId, "agent");
+  await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  await page.getByText(COMPLETE_HISTORY).waitFor();
+  const workers = page.getByRole("region", { name: "Workers" });
+  await workers.getByRole("link", { name: workerRun, exact: true }).waitFor();
+  await workers.getByText("COMPLETED (SUCCEEDED)").waitFor();
+  assert.equal(await workers.locator("tbody tr").count(), 1, "the adopted worker is one row");
+  const history = await foundryCall(base, identity, "GET", `/management/agents/runs/${encodeURIComponent(runId)}/events?limit=200`);
+  assert.deepEqual(history.events.filter(event => event.type === "DELEGATION_CHANGED").map(event => `${event.data.status} ${event.data.outcome ?? ""}`.trim()),
+    ["STARTED", "COMPLETED WAITING", "STARTED", "COMPLETED SUCCEEDED"]);
+}
+
+/**
+ * A Foundry whose composition binds neither definition store nor a run-event store: every agent and composition editing
+ * entry point shows its read-only reason instead, and its runs are drawn from checkpoints with wave 1's note (LLD 9.4 and
+ * 13.6).
+ */
+async function checkReadOnly(page, root, runs) {
   await page.goto(root);
   await page.getByRole("heading", { name: "Configurator" }).waitFor();
   await page.getByText(READ_ONLY_REASON).waitFor();
@@ -410,6 +558,16 @@ async function checkReadOnly(page, root) {
   await page.goto(`${root}configurator/compositions/new?pattern=ROUTER`);
   await page.getByText(COMPOSITION_READ_ONLY_REASON).waitFor();
   assert.equal(await field(page, "/definition/id").count(), 0, "no composition editor is offered");
+  // Runs, drawn from their checkpoints with the note, the counters and the timeline.
+  await openRun(page, root, runs.agentRun, "agent");
+  await page.getByText(CHECKPOINT_NOTE).waitFor();
+  await page.locator(".foundry-run-status", { hasText: /Status: (COMPLETED|FAILED|CANCELLED)/ }).waitFor({ timeout: 60_000 });
+  await page.getByText(/Timeline \(\d+ entries\)/).waitFor();
+  assert.equal(await page.getByText("History from stored events.", { exact: false }).count(), 0);
+  await openRun(page, root, runs.compositionRun, "composition");
+  await page.getByText(CHECKPOINT_NOTE).waitFor();
+  await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  await page.locator("g.foundry-node-task.foundry-status-completed").first().waitFor();
 }
 
 /** The host runtime a deployment supplies, for one identity path: Foundry's manifest, its bundled loader and its grant. */
@@ -429,7 +587,7 @@ function hostRuntime(identity) {
 const servers = [];
 let browser;
 try {
-  const runs = { secured: await startRuns(SECURED, true), open: await startRuns(OPEN, false) };
+  const runs = { secured: await startRuns(SECURED, true), open: await startRuns(OPEN, false), readOnly: await startRuns(READONLY, false) };
   const hostSecured = await viteServer("apps/host-shell", "serve", 5191, SECURED);
   const hostOpen = await viteServer("apps/host-shell", "serve", 5192, OPEN);
   // The standalone page as deployed: production builds, at the root and under a prefix, served by vite preview.
@@ -453,7 +611,9 @@ try {
     await checkScreens(page, hostedRoot, foundryRuns, identity);
     await checkEditing(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
     await checkCompositionEditing(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
+    await checkWaits(page, hostedRoot, base, identity);
     await checkSupervisor(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
+    await checkWorkerWait(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
     assert.equal(await page.getByRole("link", { name: "Foundry", exact: true }).count(), 1, "the host navigation offers Foundry");
     // Unmount: the host routes away, and the webapp's tree leaves the page.
     await page.evaluate(() => { history.pushState(null, "", "/components/elsewhere"); dispatchEvent(new PopStateEvent("popstate")); });
@@ -474,7 +634,9 @@ try {
     await checkScreens(page, standalone, foundryRuns, identity);
     await checkEditing(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
     await checkCompositionEditing(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
+    await checkWaits(page, standalone, base, identity);
     await checkSupervisor(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
+    await checkWorkerWait(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
     assertIdentityPath(requests, identity);
     assert.deepEqual(errors, []);
     await page.close();
@@ -485,7 +647,7 @@ try {
   const { page: readOnly, requests: readOnlyRequests, errors: readOnlyErrors } = await watchedPage(browser);
   await readOnly.route(`${standaloneReadOnly}foundry-config.js`, route => route.fulfill({ contentType: "text/javascript", body:
     `window.unfurlFoundry = { mode: "standalone", componentBaseUrl: "/foundry", themeId: "default", tenantId: ${JSON.stringify(TENANT)}, userId: ${JSON.stringify(USER)}, authMode: "none" };` }));
-  await checkReadOnly(readOnly, standaloneReadOnly);
+  await checkReadOnly(readOnly, standaloneReadOnly, runs.readOnly);
   assertIdentityPath(readOnlyRequests, false);
   assert.deepEqual(readOnlyErrors, []);
   await readOnly.close();
@@ -501,13 +663,15 @@ try {
 
   console.log("Foundry browser gate passed: hosted (host shell) and standalone (production builds at / and /ops/foundry/) mounts, " +
     "with identity (bearer tokens) and without (banner, caller headers), against real Foundry servers: deep links opened and " +
-    "refreshed; Configurator agents, loop and canvas; Console agent and composition runs drawn from checkpoints with the note; " +
+    "refreshed; Configurator agents, loop and canvas; Console agent and composition runs drawn from stored events, COMPLETE; " +
     "agent editing on every mount (issues on their fields, valid picture, save with the draft frozen while it is in flight, " +
     "kept draft across reload, a real save conflict " +
     "keeping the draft, save and run); composition editing on every mount (a new router's issues on its routing fields, built " +
     "until Foundry accepts it and the canvas is drawn, saved and run, the Console's routing panel naming the chosen branch); " +
     "supervisors on every mount (a SUPERVISOR composition on a created supervisor, its worker listed and drawn, saved and run, " +
     "the task's agent run and then the worker's run opened from the Console); " +
+    "the waits screen on every mount (a real approval wait approved, read again, continued, the run COMPLETE with its events); a supervisor's worker wait on every mount (CANCEL only while the worker waits, the worker's approval approved and continued, then the supervisor continued at continue-worker, the adopted worker one row); " +
+    "the read-only reasons and checkpoint-drawn runs with the note without the stores; unmount; and the standalone refusal of oidc " +
     "the read-only reasons without the stores; unmount; and the standalone refusal of oidc " +
     "without a token source.");
 } finally {

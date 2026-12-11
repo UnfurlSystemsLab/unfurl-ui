@@ -5,31 +5,34 @@ import {
   isWorkerWait,
   type FoundryAgentRun,
   type FoundryAgentRunSummary,
-  type FoundryCallEntry,
-  type FoundryDelegation,
   type FoundryHistory
 } from "@unfurl/foundry-client";
 import { LoopPanel, PhaseGraphPanel } from "../AgentPictures.js";
 import { useFoundrySession } from "../FoundryContext.js";
-import { readWholeHistory } from "../history.js";
+import { eventActivity, workersFromEvents, type WorkerRow } from "../events.js";
+import { readHistoryOrExpiry, type HistoryOrExpiry } from "../history.js";
 import { useLoad, useWatchedRun } from "../hooks.js";
-import { CountersTable, FailureNotice, HistorySourceNote, TimelineTable, When } from "../parts.js";
-import { CONFIGURATOR_PATH, agentPath, runPath } from "../paths.js";
+import { ExpiredHistoryNotice, FailureNotice, HistoryRecord, HistorySourceNote, When } from "../parts.js";
+import { CONFIGURATOR_PATH, WAITS_PATH, agentPath, runPath } from "../paths.js";
 import { runOverlay, workerOfTool } from "../views.js";
 
-/** An agent run as the Console reads it: the run (with its output when completed) and its whole history. */
-type AgentRunState = { readonly run: FoundryAgentRun; readonly history: FoundryHistory<FoundryAgentRunSummary> };
+/**
+ * An agent run as the Console reads it: the run (with its output when completed) and its whole history, or the history's
+ * expiry (`410 HISTORY_EXPIRED`, LLD 13.3): the run itself is still served then.
+ */
+type AgentRunState = { readonly run: FoundryAgentRun; readonly history: HistoryOrExpiry<FoundryAgentRunSummary> };
 
 /**
- * An agent run in the Console (LLD 6, 9.4 and 12.6), drawn from its checkpoints: the phase graph with each phase's status, the
- * selected phase's loop, a supervisor's wait on its worker and the workers it started, the run's counters and its timeline.
- * While the run is not terminal it is re-read with backoff.
+ * An agent run in the Console (LLD 6, 9.4, 12.6 and 13.5): the phase graph with each phase's status, the selected phase's
+ * loop, a supervisor's wait on its worker and the workers it started, and the run's record: counters and timeline from
+ * checkpoints, or stored events with their completeness and the active tool step. While the run is not terminal it is
+ * re-read with backoff.
  */
 export function AgentRunScreen() {
   const { runId = "" } = useParams();
   const { client, tenantId } = useFoundrySession();
   const watched = useWatchedRun<AgentRunState>(`agent-run:${tenantId}:${runId}`, async () => {
-    const [run, history] = await Promise.all([client.agentRun(runId), readWholeHistory(page => client.agentHistory(runId, page))]);
+    const [run, history] = await Promise.all([client.agentRun(runId), readHistoryOrExpiry(page => client.agentHistory(runId, page))]);
     return { run, history };
   }, state => isTerminalRunStatus(state.run.status));
   return (
@@ -46,12 +49,16 @@ export function AgentRunScreen() {
           <FailureNotice error={watched.refreshError} action="Refreshing stopped" />
           <button type="button" onClick={watched.retry}>Retry</button>
         </>}
-        <HistorySourceNote history={watched.value.history} />
+        {watched.value.run.status === "WAITING" && (
+          <p className="foundry-note" role="note">This run waits. Its decisions are on the <Link to={WAITS_PATH}>waits screen</Link>.</p>
+        )}
+        {watched.value.history.expired
+          ? <ExpiredHistoryNotice runStillShown />
+          : <HistorySourceNote history={watched.value.history.history} />}
         <WorkerWaits run={watched.value.run} />
         <AgentRunPictures state={watched.value} />
-        <WorkersPanel history={watched.value.history} />
-        <CountersTable counters={watched.value.history.counters} />
-        <TimelineTable history={watched.value.history} />
+        {!watched.value.history.expired && <WorkersPanel history={watched.value.history.history} />}
+        {!watched.value.history.expired && <HistoryRecord history={watched.value.history.history} />}
         {watched.value.run.output && (
           <details className="foundry-panel"><summary>Output</summary><pre>{JSON.stringify(watched.value.run.output, null, 2)}</pre></details>
         )}
@@ -73,10 +80,16 @@ function RunHeader({ run, refreshing }: { readonly run: FoundryAgentRun; readonl
   );
 }
 
-/** The agent's phase graph with the run's phase statuses, and the loop of the chosen phase. */
+/**
+ * The agent's phase graph with the run's phase statuses, and the loop of the chosen phase; with stored events, the loop also
+ * marks the phase's active tool step (LLD 13.5).
+ */
 function AgentRunPictures({ state }: { readonly state: AgentRunState }) {
   const { client, tenantId } = useFoundrySession();
-  const ref = state.history.run.agentRef;
+  // The run route names the agent version for both sources, and for an expired history too.
+  const ref = `${state.run.agentId}@${state.run.agentVersion}`;
+  const history = state.history.expired ? undefined : state.history.history;
+  const activity = history?.source === "EVENTS" ? eventActivity(history.events) : undefined;
   const view = useLoad(`agent-view:${tenantId}:${ref}`, () => client.agentView(ref));
   const overlay = runOverlay(state.run.phases.map(phase => ({ id: phase.phaseId, status: phase.status, errorCode: phase.errorCode, toolWait: phase.toolWait })));
   // The phase worth looking at first: one that waits or failed, else the one running, else the first.
@@ -90,16 +103,18 @@ function AgentRunPictures({ state }: { readonly state: AgentRunState }) {
   const mark = selected === undefined ? undefined : overlay.get(selected);
   return <>
     {view.value.phases.length > 1 && <PhaseGraphPanel view={view.value} overlay={overlay} onSelect={setChosen} {...(selected ? { selected } : {})} />}
-    {selected !== undefined && loop && <LoopPanel phaseId={selected} loop={loop} {...(mark ? { phaseMark: mark } : {})} />}
+    {selected !== undefined && loop && <LoopPanel phaseId={selected} loop={loop} {...(mark ? { phaseMark: mark } : {})}
+      {...(activity ? { activity: activity.phases.get(selected) ?? null } : {})} />}
   </>;
 }
 
-/** How a supervisor's wait on its worker ends (LLD 12.1); the decision is the waits screen's, which wave 2 builds. */
-export const WORKER_WAIT_ENDS = "Foundry continues the supervisor with continue-worker once that run finishes; this Console does not offer wait decisions yet.";
+/** How a supervisor's wait on its worker ends (LLD 12.1); its decisions are the waits screen's (LLD 13.4). */
+export const WORKER_WAIT_ENDS = "Foundry continues the supervisor with continue-worker once that run finishes. Its decisions are on the waits screen.";
 
 /**
  * The Worker wait panel (LLD 12.6): each phase of the run that waits on its worker (`toolWait.waitKind: WORKER`), with the
- * worker its agent tool names and the worker run linked, and how the wait ends. No decision is offered here.
+ * worker its agent tool names and the worker run linked, and how the wait ends, linking the waits screen. No decision is
+ * offered here: the waits screen offers Foundry's.
  */
 function WorkerWaits({ run }: { readonly run: FoundryAgentRun }) {
   const waits = run.phases.flatMap(phase => phase.toolWait && isWorkerWait(phase.toolWait) ? [{ phaseId: phase.phaseId, wait: phase.toolWait }] : []);
@@ -113,36 +128,41 @@ function WorkerWaits({ run }: { readonly run: FoundryAgentRun }) {
           run <Link to={runPath("agent", wait.childRunId)}>{wait.childRunId}</Link>.
         </p>
       ))}
-      <p className="foundry-note" role="note">{WORKER_WAIT_ENDS}</p>
+      <p className="foundry-note" role="note">{WORKER_WAIT_ENDS} <Link to={WAITS_PATH}>Open the waits screen</Link>.</p>
     </section>
   );
 }
 
-/** The delegations of a run (LLD 12.6): its agent-tool calls whose worker started, in timeline order. */
-export function delegationsOf(history: FoundryHistory<unknown>): (FoundryCallEntry & { readonly delegation: FoundryDelegation })[] {
-  return history.timeline.flatMap(entry => entry.type === "CALL" && entry.delegation ? [{ ...entry, delegation: entry.delegation }] : []);
+/**
+ * The workers a run's agent tools started, by the history's source (LLD 12.6 and 13.5). From checkpoints: the timeline's
+ * `CALL` entries with `delegation`, in timeline order, each with the call's status and failure code and when it was
+ * dispatched. From stored events: the `DELEGATION_CHANGED` events (`workersFromEvents`).
+ */
+export function workersOf(history: FoundryHistory<unknown>): readonly WorkerRow[] {
+  if (history.source === "EVENTS") return workersFromEvents(history.events);
+  return history.timeline.flatMap(entry => entry.type === "CALL" && entry.delegation ? [{ workerRef: entry.delegation.workerRef,
+    childRunId: entry.delegation.childRunId, status: `${entry.status}${entry.failureCode ? ` (${entry.failureCode})` : ""}`, at: entry.at }] : []);
 }
 
 /**
- * The Workers panel (LLD 12.6): one row per worker the run's agent tools started (the history's `CALL` entries with
- * `delegation`): the worker agent and its run, each linked, the call's status and failure code, and when it was dispatched.
- * Shown only when the run delegated.
+ * The Workers panel (LLD 12.6 and 13.5): one row per worker the run's agent tools started, from either history source: the
+ * worker agent and its run, each linked, its status, and when it started. Shown only when the run delegated.
  */
 function WorkersPanel({ history }: { readonly history: FoundryHistory<FoundryAgentRunSummary> }) {
-  const delegations = delegationsOf(history);
-  if (delegations.length === 0) return null;
+  const workers = workersOf(history);
+  if (workers.length === 0) return null;
   return (
     <section className="foundry-panel" aria-label="Workers">
       <h2>Workers</h2>
       <table className="foundry-table">
-        <thead><tr><th scope="col">Worker</th><th scope="col">Worker run</th><th scope="col">Call status</th><th scope="col">When</th></tr></thead>
+        <thead><tr><th scope="col">Worker</th><th scope="col">Worker run</th><th scope="col">Status</th><th scope="col">When</th></tr></thead>
         <tbody>
-          {delegations.map(call => (
-            <tr key={call.callId}>
-              <th scope="row"><Link to={agentPath(call.delegation.workerRef)}>{call.delegation.workerRef}</Link></th>
-              <td><Link to={runPath("agent", call.delegation.childRunId)}>{call.delegation.childRunId}</Link></td>
-              <td>{call.status}{call.failureCode ? ` (${call.failureCode})` : ""}</td>
-              <td><When at={call.at} /></td>
+          {workers.map(worker => (
+            <tr key={worker.childRunId}>
+              <th scope="row"><Link to={agentPath(worker.workerRef)}>{worker.workerRef}</Link></th>
+              <td><Link to={runPath("agent", worker.childRunId)}>{worker.childRunId}</Link></td>
+              <td>{worker.status}</td>
+              <td><When at={worker.at} /></td>
             </tr>
           ))}
         </tbody>

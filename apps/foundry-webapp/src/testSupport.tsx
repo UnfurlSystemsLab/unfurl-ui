@@ -1,9 +1,11 @@
 /**
- * Test support for the webapp's tests (LLD-foundry-configurator-and-console 9.5 and 10.7): a fetch that replays the answers
- * recorded from a real Foundry (Phase 10 slice 1, `packages/foundry-client/fixtures/foundry-slice1-recorded.json`; slice 3,
- * `foundry-slice3-recorded.json`; slice 4, `foundry-slice4-recorded.json`; and slice 5, `foundry-slice5-recorded.json`, whose
- * names are looked up as `slice3:<name>`, `slice4:<name>` and `slice5:<name>` because they repeat slice 1's), a renderer that mounts the routes as the host does, with a MemoryRouter in
- * place of the BrowserRouter, and the finders the editor tests share. Not part of the webapp's exports; only tests import it.
+ * Test support for the webapp's tests (LLD-foundry-configurator-and-console 9.5, 10.7, 11.7, 12.7 and 13.6): a fetch that
+ * replays the answers recorded from a real Foundry (Phase 10 slice 1, `packages/foundry-client/fixtures/foundry-slice1-recorded.json`;
+ * slice 3, `foundry-slice3-recorded.json`; slice 4, `foundry-slice4-recorded.json`; slice 5, `foundry-slice5-recorded.json`;
+ * and wave 2's, `foundry-slice2-recorded.json`, whose names are looked up as `slice3:<name>`, `slice4:<name>`,
+ * `slice5:<name>` and `slice2:<name>` because they repeat slice 1's), a renderer that mounts the routes as the host does,
+ * with a MemoryRouter in place of the BrowserRouter, and the finders the editor tests share. Not part of the webapp's
+ * exports; only tests import it.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -39,25 +41,42 @@ const SLICE4 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client
   Readonly<Record<string, Recorded>>;
 
 /**
+ * The wave 2 recordings (LLD 13.6), from Foundry master with slice 5: waits and their decisions (worker waits included), and
+ * histories from stored events, on secured and open (each binding a run-event store), plain (no event store, so CHECKPOINT
+ * histories; no identity) and lead (secured, no event store), whose default harness runs a supervisor, by `slice2:<name>`.
+ */
+const SLICE2 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client/fixtures/foundry-slice2-recorded.json", import.meta.url), "utf8")) as
+  Readonly<Record<string, Recorded>>;
+
+/**
  * The slice-5 recordings (supervisors: created supervisor and worker agents, a supervisor composition run through its worker,
  * and a supervisor waiting on its worker; both identity paths), by `slice5:<name>`.
  */
 const SLICE5 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client/fixtures/foundry-slice5-recorded.json", import.meta.url), "utf8")) as
   Readonly<Record<string, Recorded>>;
 
-/** Every recording: slice 1's by name, slice 3's as `slice3:<name>`, slice 4's as `slice4:<name>`, slice 5's as `slice5:<name>`. */
+/**
+ * Every recording: slice 1's by name, slice 3's as `slice3:<name>`, slice 4's as `slice4:<name>`, slice 2's as
+ * `slice2:<name>` and slice 5's as `slice5:<name>`.
+ */
 const ALL_RECORDED: Readonly<Record<string, Recorded>> = {
   ...RECORDED,
   ...Object.fromEntries(Object.entries(SLICE3).map(([name, entry]) => [`slice3:${name}`, entry])),
   ...Object.fromEntries(Object.entries(SLICE4).map(([name, entry]) => [`slice4:${name}`, entry])),
+  ...Object.fromEntries(Object.entries(SLICE2).map(([name, entry]) => [`slice2:${name}`, entry])),
   ...Object.fromEntries(Object.entries(SLICE5).map(([name, entry]) => [`slice5:${name}`, entry]))
 };
 
-/** Lookup helper: one recorded answer by name (`slice3:`, `slice4:` and `slice5:` for those slices' recordings). */
+/** Lookup helper: one recorded answer by name (`slice3:`, `slice4:`, `slice2:` and `slice5:` for those recordings). */
 export function recorded(name: string): Recorded {
   const entry = ALL_RECORDED[name];
   assert.ok(entry, `recorded fixture ${name}`);
   return entry;
+}
+
+/** Every recorded name that starts with a prefix, in recording order: a test checks each recorded case, not a chosen few. */
+export function recordedNames(prefix: string): string[] {
+  return Object.keys(ALL_RECORDED).filter(name => name.startsWith(prefix));
 }
 
 /** A recorded body, deep-copied so a test can derive a variant (a running run, another shape version) without sharing it. */
@@ -84,11 +103,13 @@ export type Replay = { readonly fetch: FetchLike; readonly sent: { readonly url:
 
 /**
  * A recorded deployment: slice 1's two, slice 3's three (with the agent store on both identity paths, and without it),
- * slice 4's three (with both stores on both identity paths, and without the composition store), and slice 5's two (both
- * stores, both identity paths, a delegating provider).
+ * slice 4's three (with both stores on both identity paths, and without the composition store), slice 5's two (both stores,
+ * both identity paths), and wave 2's four (the run-event store on both identity paths; plain without it and without
+ * identity; lead without it, with identity).
  */
 export type RecordedDeployment = "secured" | "open" | "slice3:secured" | "slice3:open" | "slice3:readonly"
-  | "slice4:secured" | "slice4:open" | "slice4:readonly" | "slice5:secured" | "slice5:open";
+  | "slice4:secured" | "slice4:open" | "slice4:readonly" | "slice5:secured" | "slice5:open"
+  | "slice2:secured" | "slice2:open" | "slice2:plain" | "slice2:lead";
 
 /**
  * Test double (Replay): a fetch that answers each request with the successful (2xx) answer recorded for the same method and
@@ -121,10 +142,15 @@ export function replayFoundry(deployment: RecordedDeployment, overrides: Readonl
 export const TENANT = "tenant-air";
 export const USER = "operator";
 
+/** True for a deployment recorded with identity in its contract (signed tokens): every `secured` one, and wave 2's `lead`. */
+export function isSecuredDeployment(deployment: RecordedDeployment): boolean {
+  return deployment.endsWith("secured") || deployment === "slice2:lead";
+}
+
 /** A client over a replay: with identity (a token source) for a secured deployment, with caller headers otherwise. */
 export function replayClient(deployment: RecordedDeployment, replay: Replay): FoundryClient {
   return createFoundryClient({ baseUrl: "https://foundry.test", fetch: replay.fetch, tenantId: TENANT, userId: USER,
-    ...(deployment.endsWith("secured") ? { getAccessToken: async () => "token-test" } : {}) });
+    ...(isSecuredDeployment(deployment) ? { getAccessToken: async () => "token-test" } : {}) });
 }
 
 /** Lets pending reads and their state updates finish. */
@@ -186,6 +212,16 @@ export function byClass(renderer: ReactTestRenderer, type: string, className: st
 export function textIn(node: ReactTestInstance | string): string {
   if (typeof node === "string") return node;
   return node.children.map(child => typeof child === "string" ? child : ` ${textIn(child)} `).join("").replace(/\s+/g, " ");
+}
+
+/** A region of the rendered screen by its accessible name (its `aria-label`); exactly one must have it. */
+export function region(view: ReactTestRenderer, name: string): ReactTestInstance {
+  return view.root.find(node => typeof node.type === "string" && node.props["aria-label"] === name);
+}
+
+/** The targets of the router links inside a rendered node, in order. */
+export function linksIn(node: ReactTestInstance): string[] {
+  return node.findAll(child => typeof child.props.to === "string" && typeof child.type !== "string").map(child => String(child.props.to));
 }
 
 /** The rendered field (or group) that edits one JSON Pointer; exactly one must. */

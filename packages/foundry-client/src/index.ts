@@ -4,7 +4,10 @@
  * (`ManagementViews`, `ConfiguratorViews`, `CheckpointHistoryProjector`). Wave 1 carries the read-only calls; wave 3 adds
  * agent editing (LLD 10.2): an agent's editable source, the dry-run validate route, create, start, and the model and tool
  * choices. Wave 4 adds composition editing (LLD 11.2): discovery, a composition's editable source, validate, create and start.
- * Wave 5 adds no call (LLD 12.2): the supervisor fields of the run view and histories, and `servesSupervisors`.
+ * Wave 2 adds the durable views (LLD 13.2): histories of stored events with their completeness, wait discovery, the approvals
+ * listing, and one call per route that resolves a wait.
+ * Wave 5 adds no call (LLD 12.2): the supervisor fields of the run view and histories, and `servesSupervisors`. Wave 2's
+ * worker pieces add the two continue-worker calls and the `WORKER` wait kind (LLD 13.2), from Foundry's slice 5.
  */
 import { HttpApiError, createHttpTransport, queryString, type AccessTokenProvider, type FetchLike, type HttpMethod } from "@unfurl/http-transport";
 
@@ -205,12 +208,12 @@ export type FoundryCallEntry = {
 export type FoundryTimelineEntry = FoundryCheckpointEntry | FoundryCallEntry;
 
 /**
- * A run's history. `source: CHECKPOINT` (no run-event store in the assembly) carries no `completeness`: per-event detail is
- * not kept, and the run is drawn from its checkpoints.
+ * A run's history without a run-event store in the assembly (`source: CHECKPOINT`, Foundry LLD 8.1): no `completeness`,
+ * because per-event detail is not kept, and the run is drawn from its checkpoints and calls.
  */
-export type FoundryHistory<Run> = {
-  readonly source: "CHECKPOINT" | "EVENTS";
-  readonly completeness: string | null;
+export type FoundryCheckpointHistory<Run> = {
+  readonly source: "CHECKPOINT";
+  readonly completeness: null;
   readonly details: readonly unknown[];
   readonly run: Run;
   readonly counters: {
@@ -221,6 +224,119 @@ export type FoundryHistory<Run> = {
   readonly timeline: readonly FoundryTimelineEntry[];
   readonly nextCursor: string | null;
 };
+
+/** How complete a run's stored events are (Foundry LLD 8): `OPEN` while the run is not terminal. */
+export type FoundryCompleteness = "OPEN" | "COMPLETE" | "INCOMPLETE";
+
+/**
+ * One gap of a stored-event history: the epoch (`null` for a reason about the whole run), the events its checkpoint
+ * counted (`null` when unknown), the events stored, and why when known (`TRUNCATED`, `APPEND_FAILED`, `RECOVERY`,
+ * `NOT_COUNTED`, `CHECKPOINT_HISTORY_UNAVAILABLE`).
+ */
+export type FoundryCompletenessDetail = {
+  readonly epoch: number | null;
+  readonly counted: number | null;
+  readonly stored: number;
+  readonly reason: string | null;
+};
+
+/**
+ * One stored event at its position: Foundry's stream projection, whose `type` is a `RuntimeStreamEventType` name (kept as
+ * a string, so a type this client does not know is still shown) and whose `data` is the allow-listed identifiers,
+ * statuses, error codes and token counts.
+ */
+export type FoundryStoredEvent = {
+  readonly id: string;
+  readonly epoch: number;
+  readonly index: number;
+  readonly type: string;
+  readonly occurredAt: FoundryInstant;
+  readonly data: Readonly<Record<string, unknown>>;
+};
+
+/**
+ * A run's history with a run-event store in the assembly (`source: EVENTS`, Foundry LLD 8): one page of the stored events,
+ * their completeness and gaps, and the run's content-free summary (`null` when Foundry could not read its checkpoints).
+ */
+export type FoundryEventHistory<Run> = {
+  readonly source: "EVENTS";
+  readonly completeness: FoundryCompleteness;
+  readonly details: readonly FoundryCompletenessDetail[];
+  readonly run: Run | null;
+  readonly events: readonly FoundryStoredEvent[];
+  readonly nextCursor: string | null;
+};
+
+/** A run's history as the history route answers it: whichever source the assembly has (LLD 13.2). */
+export type FoundryHistory<Run> = FoundryCheckpointHistory<Run> | FoundryEventHistory<Run>;
+
+/** Narrows a history to the stored-event source. */
+export function isEventHistory<Run>(history: FoundryHistory<Run>): history is FoundryEventHistory<Run> {
+  return history.source === "EVENTS";
+}
+
+/** The run kinds a wait belongs to (Foundry LLD 9.2). */
+export type FoundryWaitRunKind = "AGENT" | "HARNESS" | "COMPOSITION";
+
+/** The wait kinds Foundry lists and filters by (Foundry LLD 9.2); `WORKER` from its slice 5. */
+export const FOUNDRY_WAIT_KINDS = ["APPROVAL", "CLARIFICATION", "ESCALATION", "WORKER", "TASK_ESCALATION", "TASK_CHILD_WAITING",
+  "TASK_OUTCOME_UNKNOWN", "SIGNAL"] as const;
+
+/** One wait kind Foundry filters by. */
+export type FoundryWaitKind = typeof FOUNDRY_WAIT_KINDS[number];
+
+/**
+ * One open wait (`WaitView`): which run waits, on what (`waitRef`, `kind`), since when, its identifiers (never tool
+ * arguments or content), and how it is resolved now: the route, the permission it needs, and the decisions it takes.
+ */
+export type FoundryWait = {
+  readonly waitId: string;
+  readonly runKind: FoundryWaitRunKind;
+  readonly runId: string;
+  readonly waitRef: string;
+  readonly kind: string;
+  readonly openedAt: FoundryInstant;
+  readonly summary: Readonly<Record<string, unknown>>;
+  readonly resolution: { readonly route: string; readonly permission: string; readonly decisions: readonly string[] };
+};
+
+/** One page of open waits, and the cursor of the next page (`null` on the last). */
+export type FoundryWaitPage = { readonly items: readonly FoundryWait[]; readonly nextCursor: string | null };
+
+/** One request of the waits listing: `limit` from 1 to {@link MAX_WAIT_PAGE}, the kinds to list, the previous page's cursor. */
+export type FoundryWaitQuery = { readonly limit: number; readonly kind?: readonly string[]; readonly cursor?: string };
+
+/** The largest waits page Foundry serves. */
+export const MAX_WAIT_PAGE = 200;
+
+/** A stored tool approval (`ApprovalView`), with the tool's arguments; read only with `foundry.approval.read`. */
+export type FoundryApproval = {
+  readonly approvalId: string;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+  readonly status: string;
+  readonly requestedAt: FoundryInstant;
+  readonly decidedAt: FoundryInstant | null;
+};
+
+/** The largest approvals page Foundry serves (`ToolApprovalStore.MAX_LIST_LIMIT`); it has no cursor. */
+export const MAX_APPROVALS_PAGE = 500;
+
+/** The exact tool call an approved continuation runs: the waiting run, its phase, the tool call and its approval. */
+export type FoundryToolCallRef = { readonly runId: string; readonly phaseId: string; readonly toolCallId: string; readonly approvalId: string };
+
+/**
+ * The agent-tool call a supervisor waits on its worker for (Foundry LLD 6.4): the waiting supervisor run, its phase and the
+ * tool call. A worker wait has no approval, so none is named.
+ */
+export type FoundryWorkerCallRef = { readonly runId: string; readonly phaseId: string; readonly toolCallId: string };
+
+/** The fields of a run a resolution answers that the Console reads (agent and harness runs, composition checkpoints). */
+export type FoundryResolvedRun = { readonly runId: string; readonly status: string };
+
+/** The answer of a harness approval: the one-time token the following resume must carry. It is given only here. */
+export type FoundryHarnessGrant = { readonly runId: string; readonly waitRef: string; readonly approvalToken: string };
 
 /** One page request of a history: `limit` from 1 to 500, and the previous page's `nextCursor`. */
 export type FoundryHistoryPage = { readonly limit: number; readonly after?: string };
@@ -326,7 +442,16 @@ export const MAX_HISTORY_PAGE = 500;
  * One Foundry operation the client calls: method, OpenAPI path template and the permission Foundry enforces on it
  * (`x-dcp-permission`). A test checks every entry against a recorded copy of Foundry's served `/openapi.json`.
  */
-export type FoundryOperation = { readonly method: HttpMethod; readonly path: string; readonly permission: string };
+export type FoundryOperation = {
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly permission: string;
+  /**
+   * Permissions Foundry checks below the route's own, which its OpenAPI does not carry (LLD 13.2): Foundry's management LLD
+   * (authorization) names `foundry.agent.resume` for every executable tool continuation, through `AgentContinuationAuthorizer`.
+   */
+  readonly underneath?: readonly string[];
+};
 
 /** The route table of every call the client makes (LLD 9.2). */
 export const FOUNDRY_OPERATIONS = {
@@ -347,7 +472,25 @@ export const FOUNDRY_OPERATIONS = {
   compositionSource: { method: "GET", path: "/management/compositions/{compositionRef}/definition", permission: "foundry.composition.create" },
   validateComposition: { method: "POST", path: "/management/compositions/validate", permission: "foundry.composition.create" },
   createComposition: { method: "POST", path: "/management/compositions", permission: "foundry.composition.create" },
-  startComposition: { method: "POST", path: "/compositions/start", permission: "foundry.composition.start" }
+  startComposition: { method: "POST", path: "/compositions/start", permission: "foundry.composition.start" },
+  waits: { method: "GET", path: "/management/waits", permission: "foundry.wait.read" },
+  approvals: { method: "GET", path: "/management/approvals", permission: "foundry.approval.read" },
+  resolveApproval: { method: "POST", path: "/management/approvals/resolve", permission: "foundry.approval.resolve" },
+  continueAgentTool: { method: "POST", path: "/management/agents/continue-tool", permission: "foundry.agent.resume" },
+  cancelAgent: { method: "POST", path: "/management/agents/cancel", permission: "foundry.agent.cancel" },
+  recoverAgent: { method: "POST", path: "/management/agents/recover", permission: "foundry.agent.recover" },
+  resumeAgent: { method: "POST", path: "/management/agents/resume", permission: "foundry.agent.resume" },
+  approveHarness: { method: "POST", path: "/management/harness/approve", permission: "foundry.harness.approve" },
+  resumeHarness: { method: "POST", path: "/management/harness/resume", permission: "foundry.harness.resume" },
+  continueHarnessTool: { method: "POST", path: "/management/harness/continue-tool", permission: "foundry.harness.resume",
+    underneath: ["foundry.agent.resume"] },
+  cancelHarness: { method: "POST", path: "/management/harness/cancel", permission: "foundry.harness.cancel" },
+  // Foundry slice 5 (Foundry LLD 6.4): a supervisor continued once its worker finished. A harness's worker continuation runs the
+  // agent worker continuation, which `AgentContinuationAuthorizer.mayContinueWorker` checks with foundry.agent.resume.
+  continueWorker: { method: "POST", path: "/management/agents/continue-worker", permission: "foundry.agent.resume" },
+  continueHarnessWorker: { method: "POST", path: "/management/harness/continue-worker", permission: "foundry.harness.resume",
+    underneath: ["foundry.agent.resume"] },
+  resumeComposition: { method: "POST", path: "/compositions/resume", permission: "foundry.composition.resume" }
 } as const satisfies Readonly<Record<string, FoundryOperation>>;
 
 /** The name of one of the client's operations. */
@@ -385,14 +528,34 @@ export class FoundryApiError extends HttpApiError {
   get denied(): boolean {
     return this.status === 401 || this.status === 403;
   }
+
+  /** The permissions Foundry also checks underneath the refused route (LLD 13.2); empty for most routes. */
+  get underneath(): readonly string[] {
+    return (FOUNDRY_OPERATIONS[this.operation] as FoundryOperation).underneath ?? [];
+  }
+}
+
+/**
+ * The permissions Foundry checks underneath a route, besides the route's own (LLD 13.2), by the route's path as a wait's
+ * resolution names it; empty when the client calls no operation at that path or the operation lists none.
+ */
+export function permissionsUnderneath(route: string): readonly string[] {
+  const operation = (Object.values(FOUNDRY_OPERATIONS) as readonly FoundryOperation[]).find(candidate => candidate.path === route);
+  return operation?.underneath ?? [];
+}
+
+/** The words naming the permissions Foundry also checks underneath a route: "" when there are none. */
+function underneathWords(underneath: readonly string[]): string {
+  return underneath.length === 0 ? "" : `, and ${underneath.join(" and ")}, which Foundry also checks`;
 }
 
 /** The words to show for a failed Foundry call: Foundry's reason, and for a denial the permission the route needs. */
 export function foundryErrorMessage(error: unknown): string {
   if (error instanceof FoundryApiError) {
     const reason = error.reason ? `: ${error.reason}` : "";
-    if (error.status === 403) return `Not permitted: this needs the ${error.permission} permission${reason}`;
-    if (error.status === 401) return `Not authenticated: Foundry refused the request (${error.code ?? "UNAUTHENTICATED"})${reason}. It needs the ${error.permission} permission.`;
+    const also = underneathWords(error.underneath);
+    if (error.status === 403) return `Not permitted: this needs the ${error.permission} permission${also}${reason}`;
+    if (error.status === 401) return `Not authenticated: Foundry refused the request (${error.code ?? "UNAUTHENTICATED"})${reason}. It needs the ${error.permission} permission${also}.`;
     return `${error.message}${error.code ? ` (${error.code})` : ""}${reason}`;
   }
   return error instanceof Error ? error.message : String(error);
@@ -424,7 +587,7 @@ function isDraftIssue(value: unknown): value is FoundryDraftIssue {
   return typeof issue.code === "string" && typeof issue.path === "string" && typeof issue.message === "string";
 }
 
-/** The client's calls: wave 1's reads, wave 3's agent editing and wave 4's composition editing. */
+/** The client's calls: wave 1's reads, wave 3's agent editing, wave 4's composition editing and wave 2's waits (with continue-worker). */
 export type FoundryClient = {
   /** True when identity is in the contract (the client sends bearer tokens), false on a trusted network. */
   readonly identity: boolean;
@@ -460,6 +623,42 @@ export type FoundryClient = {
    * Foundry reads it on its runtime routes; with identity the token names it and no context is sent (LLD 11.2).
    */
   readonly startComposition: (compositionRef: string, input: Readonly<Record<string, unknown>>) => Promise<FoundryCompositionRunStart>;
+  /** One page of the tenant's open waits, filtered by kind (LLD 13.2). */
+  readonly waits: (query: FoundryWaitQuery) => Promise<FoundryWaitPage>;
+  /** The tenant's stored tool approvals, oldest first, with their arguments; at most {@link MAX_APPROVALS_PAGE}. */
+  readonly approvals: (query: { readonly status?: string; readonly limit: number }) => Promise<readonly FoundryApproval[]>;
+  /** Records a person's decision on a pending tool approval; it never runs the tool. */
+  readonly resolveApproval: (approvalId: string, decision: "APPROVE" | "DENY") => Promise<FoundryApproval>;
+  /** Runs the exact approved tool call of a waiting agent run, once. */
+  readonly continueAgentTool: (call: FoundryToolCallRef) => Promise<FoundryResolvedRun>;
+  /** Cancels a nonterminal agent run. */
+  readonly cancelAgent: (runId: string) => Promise<FoundryResolvedRun>;
+  /** Recovers an agent run whose continuation did not finish, from its checkpoint. */
+  readonly recoverAgent: (runId: string) => Promise<FoundryResolvedRun>;
+  /** Answers an agent's clarification or escalation wait with a signal; Foundry decides what it means. */
+  readonly resumeAgent: (runId: string, signal: Readonly<Record<string, unknown>>) => Promise<FoundryResolvedRun>;
+  /** Grants a harness's own approval wait; the answer's token is the only copy. */
+  readonly approveHarness: (runId: string, waitRef: string) => Promise<FoundryHarnessGrant>;
+  /** Resumes a waiting harness with a signal naming the wait it answers. */
+  readonly resumeHarness: (runId: string, signal: Readonly<Record<string, unknown>>) => Promise<FoundryResolvedRun>;
+  /** Runs the approved tool call of a harness's waiting child, inside the harness. */
+  readonly continueHarnessTool: (harnessRunId: string, call: FoundryToolCallRef) => Promise<FoundryResolvedRun>;
+  /** Cancels a nonterminal harness run. */
+  readonly cancelHarness: (runId: string) => Promise<FoundryResolvedRun>;
+  /**
+   * Continues a supervisor whose worker run finished (Foundry slice 5): it adopts the worker's outcome and sends nothing to the
+   * worker again. Refused `409 WORKER_NOT_FINISHED` while the worker is not terminal.
+   */
+  readonly continueWorker: (call: FoundryWorkerCallRef) => Promise<FoundryResolvedRun>;
+  /** Continues a harness whose child supervisor waits on a worker that finished (Foundry slice 5), inside the harness. */
+  readonly continueHarnessWorker: (runId: string) => Promise<FoundryResolvedRun>;
+  /**
+   * Answers one open composition wait with a typed decision (Foundry LLD 9.3). Like a start, the caller is named in the
+   * body's `context` without identity and by the token with it.
+   */
+  readonly resolveCompositionWait: (runId: string, waitRef: string, decision: string) => Promise<FoundryCompositionRunStart>;
+  /** The untyped resume of a composition run checkpointed before activations existed (`SIGNAL`). */
+  readonly signalComposition: (runId: string, signal: Readonly<Record<string, unknown>>) => Promise<FoundryCompositionRunStart>;
 };
 
 /**
@@ -504,6 +703,21 @@ export function createFoundryClient(options: FoundryClientOptions): FoundryClien
     }
   }
 
+  /** The runtime routes' caller: named in the body's `context` without identity, by the token with it (LLD 11.2). */
+  const runtimeCaller = identity ? {} : { context: { tenantId: options.tenantId, userId: options.userId } };
+
+  /** Guard: a non-blank identifier a body needs. */
+  function required(name: string, value: string): string {
+    if (!value.trim()) throw new Error(`${name} is required`);
+    return value;
+  }
+
+  /** Body of a tool continuation: every identity of the exact approved call is required. */
+  function toolCallBody(toolCall: FoundryToolCallRef): FoundryToolCallRef {
+    return { runId: required("runId", toolCall.runId), phaseId: required("phaseId", toolCall.phaseId),
+      toolCallId: required("toolCallId", toolCall.toolCallId), approvalId: required("approvalId", toolCall.approvalId) };
+  }
+
   /** Guard: a history page Foundry would accept. */
   function pageQuery(page: FoundryHistoryPage): string {
     if (!Number.isInteger(page.limit) || page.limit < 1 || page.limit > MAX_HISTORY_PAGE) {
@@ -538,9 +752,37 @@ export function createFoundryClient(options: FoundryClientOptions): FoundryClien
     startComposition: async (compositionRef, input) => {
       if (!compositionRef.trim()) throw new Error("compositionRef is required");
       // The runtime route reads a trusted caller from the body, never from headers (LLD 11.2).
-      return call("startComposition", {}, "", { compositionRef, input,
-        ...(identity ? {} : { context: { tenantId: options.tenantId, userId: options.userId } }) });
-    }
+      return call("startComposition", {}, "", { compositionRef, input, ...runtimeCaller });
+    },
+    waits: async query => {
+      if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > MAX_WAIT_PAGE) {
+        throw new Error(`limit must be an integer from 1 to ${MAX_WAIT_PAGE}`);
+      }
+      const kind = query.kind && query.kind.length > 0 ? query.kind.join(",") : undefined;
+      return call("waits", {}, queryString({ limit: String(query.limit), kind, cursor: query.cursor }));
+    },
+    approvals: async query => {
+      if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > MAX_APPROVALS_PAGE) {
+        throw new Error(`limit must be an integer from 1 to ${MAX_APPROVALS_PAGE}`);
+      }
+      return call("approvals", {}, queryString({ status: query.status, limit: String(query.limit) }));
+    },
+    resolveApproval: async (approvalId, decision) => call("resolveApproval", {}, "", { approvalId: required("approvalId", approvalId), decision }),
+    continueAgentTool: async toolCall => call("continueAgentTool", {}, "", toolCallBody(toolCall)),
+    cancelAgent: async runId => call("cancelAgent", {}, "", { runId: required("runId", runId) }),
+    recoverAgent: async runId => call("recoverAgent", {}, "", { runId: required("runId", runId) }),
+    resumeAgent: async (runId, signal) => call("resumeAgent", {}, "", { runId: required("runId", runId), signal }),
+    approveHarness: async (runId, waitRef) => call("approveHarness", {}, "", { runId: required("runId", runId), waitRef: required("waitRef", waitRef) }),
+    resumeHarness: async (runId, signal) => call("resumeHarness", {}, "", { runId: required("runId", runId), signal }),
+    continueHarnessTool: async (harnessRunId, toolCall) =>
+      call("continueHarnessTool", {}, "", { harnessRunId: required("harnessRunId", harnessRunId), ...toolCallBody(toolCall) }),
+    cancelHarness: async runId => call("cancelHarness", {}, "", { runId: required("runId", runId) }),
+    continueWorker: async workerCall => call("continueWorker", {}, "", { runId: required("runId", workerCall.runId),
+      phaseId: required("phaseId", workerCall.phaseId), toolCallId: required("toolCallId", workerCall.toolCallId) }),
+    continueHarnessWorker: async runId => call("continueHarnessWorker", {}, "", { runId: required("runId", runId) }),
+    resolveCompositionWait: async (runId, waitRef, decision) => call("resumeComposition", {}, "",
+      { runId: required("runId", runId), waitRef: required("waitRef", waitRef), decision: required("decision", decision), ...runtimeCaller }),
+    signalComposition: async (runId, signal) => call("resumeComposition", {}, "", { runId: required("runId", runId), signal, ...runtimeCaller })
   };
 }
 
@@ -583,6 +825,11 @@ export function servesCompositionAuthoring(profile: FoundryProfile): boolean {
   return profile.routes.includes("POST /management/compositions");
 }
 
+/** True when the profile serves wait discovery, `GET /management/waits` (Foundry LLD 9.2, from its slice 2). */
+export function servesWaits(profile: FoundryProfile): boolean {
+  return profile.routes.includes("GET /management/waits");
+}
+
 /**
  * True when the Foundry runs supervisors: the profile serves `POST /management/agents/continue-worker`, which Foundry adds in
  * the slice that runs the `SUPERVISOR` pattern (its slice 5; LLD 12.1). A Foundry before it refuses the pattern with
@@ -590,6 +837,14 @@ export function servesCompositionAuthoring(profile: FoundryProfile): boolean {
  */
 export function servesSupervisors(profile: FoundryProfile): boolean {
   return profile.routes.includes("POST /management/agents/continue-worker");
+}
+
+/**
+ * The wait kinds this Foundry filters by (LLD 13.4): every kind, except `WORKER` before slice 5 (`servesSupervisors`), which
+ * Foundry would refuse as an unknown kind with `400`.
+ */
+export function servedWaitKinds(profile: FoundryProfile): readonly FoundryWaitKind[] {
+  return servesSupervisors(profile) ? FOUNDRY_WAIT_KINDS : FOUNDRY_WAIT_KINDS.filter(kind => kind !== "WORKER");
 }
 
 /** Splits an exact `id@version` reference; anything else is refused, as Foundry refuses it. */

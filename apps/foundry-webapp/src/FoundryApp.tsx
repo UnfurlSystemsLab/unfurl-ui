@@ -10,6 +10,7 @@ import { CompositionEditorScreen } from "./screens/CompositionEditorScreen.js";
 import { CompositionRunScreen } from "./screens/CompositionRunScreen.js";
 import { CompositionScreen } from "./screens/CompositionScreen.js";
 import { ConfiguratorHome } from "./screens/ConfiguratorHome.js";
+import { WaitsScreen } from "./screens/WaitsScreen.js";
 
 /** Boundary: a render failure stays inside the webapp, so the host shell (or the standalone page) keeps working. */
 export class FoundryBoundary extends Component<{ readonly children: ReactNode }, { readonly failed: boolean }> {
@@ -21,7 +22,8 @@ export class FoundryBoundary extends Component<{ readonly children: ReactNode },
 }
 
 /**
- * Router (LLD 3, 9.1 and 10.1): wave 1's read-only routes, wave 3's agent editor and wave 4's composition editor (LLD 11.1), relative to the webapp's base path. The caller supplies the router
+ * Router (LLD 3, 9.1 and 10.1): wave 1's read-only routes, wave 3's agent editor, wave 4's composition editor (LLD 11.1) and
+ * wave 2's waits screen (LLD 13.1), relative to the webapp's base path. The caller supplies the router
  * (a BrowserRouter with the base path when mounted, a MemoryRouter in tests).
  */
 export function FoundryRoutes() {
@@ -38,6 +40,7 @@ export function FoundryRoutes() {
       <Route path="/configurator/compositions/:ref/edit" element={<CompositionEditorScreen />} />
       <Route path="/console/runs/agents/:runId" element={<AgentRunScreen />} />
       <Route path="/console/runs/compositions/:runId" element={<CompositionRunScreen />} />
+      <Route path="/console/waits" element={<WaitsScreen />} />
       <Route path="*" element={<p role="alert">This page does not exist. <Link to={CONFIGURATOR_PATH}>Open the Configurator</Link>.</p>} />
     </Routes>
   );

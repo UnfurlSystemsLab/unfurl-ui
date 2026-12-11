@@ -5,12 +5,12 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import type { FoundryAgentRun, FoundryAgentSummary, FoundryCompositionRequest, FoundryCompositionRunSummary, FoundryHistory } from "@unfurl/foundry-client";
+import { act } from "react-test-renderer";
+import type { FoundryAgentRun, FoundryAgentSummary, FoundryCheckpointHistory, FoundryCompositionRequest, FoundryCompositionRunSummary } from "@unfurl/foundry-client";
 import { WORKERS_ARE_AGENT_TOOLS, compositionTargets } from "./CompositionEditor.js";
 import { defaultTaskAgent, taskAgentChoices } from "./compositionDraft.js";
 import { COMPOSITION_DRAFTS, draftSlotKey, newCompositionSlot } from "./draftStore.js";
-import { agentPath, runPath } from "./paths.js";
+import { WAITS_PATH, agentPath, runPath } from "./paths.js";
 import { WORKER_WAIT_ENDS } from "./screens/AgentRunScreen.js";
 import {
   TENANT,
@@ -19,10 +19,12 @@ import {
   button,
   byClass,
   field,
+  linksIn,
   memoryStorage,
   openAt,
   recorded,
   recordedBody,
+  region,
   renderedPointers,
   settle,
   textIn,
@@ -33,16 +35,6 @@ const VALIDATE = "POST /management/compositions/validate";
 const CREATE = "POST /management/compositions";
 const NEW_SUPERVISOR = "/configurator/compositions/new?pattern=SUPERVISOR";
 const PATHS = ["secured", "open"] as const;
-
-/** A region of the rendered screen by its accessible name. */
-function region(view: ReactTestRenderer, name: string): ReactTestInstance {
-  return view.root.find(node => typeof node.type === "string" && node.props["aria-label"] === name);
-}
-
-/** The link targets inside a rendered node. */
-function linksIn(node: ReactTestInstance): string[] {
-  return node.findAll(child => typeof child.props.to === "string" && typeof child.type !== "string").map(child => String(child.props.to));
-}
 
 /** Draft storage holding the recorded supervisor create request as the kept new-SUPERVISOR draft. */
 function keptSupervisor(path: "secured" | "open") {
@@ -139,7 +131,7 @@ describe("SUPERVISOR in the Configurator (LLD 12.1, 12.3 and 12.4)", () => {
       await settle(10);
       const start = replay.sent.find(request => request.url.endsWith("/compositions/start"));
       assert.deepEqual(JSON.parse(String(start?.init?.body)), recorded(`slice5:${path}.start.supervised`).request.body);
-      const history = recordedBody<FoundryHistory<FoundryCompositionRunSummary>>(`slice5:${path}.history.supervised`);
+      const history = recordedBody<FoundryCheckpointHistory<FoundryCompositionRunSummary>>(`slice5:${path}.history.supervised`);
       assert.match(textOf(view), new RegExp(`Composition run ${history.run.runId}`));
       assert.ok(linksIn(region(view, "Canvas")).includes(runPath("agent", history.run.tasks[0]!.childRunId!)));
       await act(async () => { view.unmount(); });
@@ -150,7 +142,7 @@ describe("SUPERVISOR in the Configurator (LLD 12.1, 12.3 and 12.4)", () => {
 describe("supervisor runs in the Console (LLD 12.6)", () => {
   for (const path of PATHS) {
     it(`links a composition task to the agent run it started, and lists the supervisor's workers (${path})`, async () => {
-      const history = recordedBody<FoundryHistory<FoundryCompositionRunSummary>>(`slice5:${path}.history.supervised`);
+      const history = recordedBody<FoundryCheckpointHistory<FoundryCompositionRunSummary>>(`slice5:${path}.history.supervised`);
       assert.equal(history.source, "CHECKPOINT");
       const task = history.run.tasks[0]!;
       assert.equal(typeof task.childRunId, "string", "Foundry names the task's agent run");
@@ -164,7 +156,7 @@ describe("supervisor runs in the Console (LLD 12.6)", () => {
     });
 
     it(`opens each worker's run from its supervisor's run (${path})`, async () => {
-      const supervisor = recordedBody<FoundryHistory<unknown>>(`slice5:${path}.agentHistory.supervisor`);
+      const supervisor = recordedBody<FoundryCheckpointHistory<unknown>>(`slice5:${path}.agentHistory.supervisor`);
       const call = supervisor.timeline.find(entry => entry.type === "CALL" && entry.delegation !== undefined);
       assert.ok(call && call.type === "CALL" && call.delegation, "Foundry names the worker run on the agent tool's call");
       assert.equal(call.delegation.workerRef, "air-agent@1.0.0");
@@ -194,8 +186,10 @@ describe("supervisor runs in the Console (LLD 12.6)", () => {
       assert.match(textIn(panel), /Phase act waits on its worker desk-checker@1\.0\.0 ?, run /);
       assert.ok(linksIn(panel).includes(runPath("agent", wait.childRunId)));
       assert.ok(textIn(panel).includes(WORKER_WAIT_ENDS));
+      assert.ok(linksIn(panel).includes(WAITS_PATH), "the panel links the waits screen, where the wait's decisions are");
       assert.match(textOf(view), new RegExp(`waits for worker run ${wait.childRunId}`));
-      assert.equal(view.root.findAll(node => node.type === "button" && /continue|approve/i.test(textIn(node))).length, 0);
+      assert.equal(view.root.findAll(node => node.type === "button" && /continue|approve|cancel/i.test(textIn(node))).length, 0,
+        "the run screen offers no decision");
       await act(async () => { view.unmount(); });
 
       // The worker itself waits for the approval of its tool.
