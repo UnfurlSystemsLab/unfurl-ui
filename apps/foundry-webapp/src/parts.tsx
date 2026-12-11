@@ -1,4 +1,6 @@
+import { Link } from "react-router-dom";
 import { foundryErrorMessage, instantToDate, type FoundryHistory, type FoundryInstant, type FoundryStageView } from "@unfurl/foundry-client";
+import { agentPath, runPath } from "./paths.js";
 import { stageLabel } from "./views.js";
 
 /**
@@ -72,7 +74,10 @@ export function CountersTable({ counters }: { readonly counters: FoundryHistory<
   );
 }
 
-/** The run's timeline in time order: checkpoints with their items' statuses, and external calls with their outcome. */
+/**
+ * The run's timeline in time order: checkpoints with their items' statuses, and external calls with their outcome. An agent
+ * tool's call whose worker started names the worker and links its run (LLD 12.6).
+ */
 export function TimelineTable({ history }: { readonly history: FoundryHistory<unknown> }) {
   return (
     <table className="foundry-table">
@@ -94,7 +99,11 @@ export function TimelineTable({ history }: { readonly history: FoundryHistory<un
             <td><When at={entry.at} /></td>
             <td>{entry.kind} call</td>
             <td>{entry.status}</td>
-            <td>{entry.bindingRef}{entry.failureCode ? ` (${entry.failureCode})` : ""}</td>
+            <td>
+              {entry.bindingRef}{entry.failureCode ? ` (${entry.failureCode})` : ""}
+              {entry.delegation && <>; worker <Link to={agentPath(entry.delegation.workerRef)}>{entry.delegation.workerRef}</Link>,
+                run <Link to={runPath("agent", entry.delegation.childRunId)}>{entry.delegation.childRunId}</Link></>}
+            </td>
           </tr>
         ))}
       </tbody>

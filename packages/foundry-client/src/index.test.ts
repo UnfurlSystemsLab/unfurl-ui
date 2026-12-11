@@ -14,6 +14,8 @@ import {
   servesCompositionAuthoring,
   servesCompositionListing,
   servesCompositionViews,
+  servesSupervisors,
+  isWorkerWait,
   type FoundryAgentRequest,
   type FoundryCompositionRequest,
   type FoundryProfile
@@ -45,10 +47,19 @@ const SLICE4 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice4-recor
   readonly request: { readonly body?: unknown };
 }>;
 
-/** Lookup helper: one recorded answer by name (`slice3:` and `slice4:` for those slices' recordings). */
+/**
+ * The answers recorded from Foundry built from Phase 10 slice 5 (fixtures/foundry-slice5-recorded.json): supervisors, their
+ * composition runs and worker waits on both identity paths, with a delegating provider stub; looked up as `slice5:<name>`.
+ */
+const SLICE5 = JSON.parse(readFileSync(new URL("../fixtures/foundry-slice5-recorded.json", import.meta.url), "utf8")) as Record<string, Recorded & {
+  readonly request: { readonly body?: unknown };
+}>;
+
+/** Lookup helper: one recorded answer by name (`slice3:`, `slice4:` and `slice5:` for those slices' recordings). */
 function recorded(name: string): Recorded & { readonly request: { readonly body?: unknown } } {
   const entry = name.startsWith("slice3:") ? SLICE3[name.slice("slice3:".length)]
-    : name.startsWith("slice4:") ? SLICE4[name.slice("slice4:".length)] : RECORDED[name];
+    : name.startsWith("slice4:") ? SLICE4[name.slice("slice4:".length)]
+    : name.startsWith("slice5:") ? SLICE5[name.slice("slice5:".length)] : RECORDED[name];
   assert.ok(entry, `recorded fixture ${name}`);
   return entry;
 }
@@ -313,13 +324,60 @@ describe("composition editing (wave 4)", () => {
   });
 });
 
+describe("supervisors (wave 5)", () => {
+  /** A client over one recorded slice-5 answer, on the recording's identity path. */
+  function client5(name: string) {
+    const replayed = replay(`slice5:${name}`);
+    return createFoundryClient({ baseUrl: "https://foundry.test", fetch: replayed.fetch, tenantId: "tenant-air", userId: "operator",
+      ...(name.startsWith("secured.") ? { getAccessToken: async () => "token-1" } : {}) });
+  }
+
+  it("decodes a task's agent run, an agent tool's worker run and a worker wait, on both identity paths", async () => {
+    for (const path of ["secured", "open"] as const) {
+      const composition = await client5(`${path}.history.supervised`).compositionHistory(runIdOf(`slice5:${path}.history.supervised`), { limit: 200 });
+      const task = composition.run.tasks[0]!;
+      assert.equal(task.taskId, "supervise", path);
+      assert.ok(task.childRunId && task.activationId?.startsWith(`${composition.run.runId}/a`), path);
+
+      const supervisor = await client5(`${path}.agentHistory.supervisor`).agentHistory(task.childRunId, { limit: 200 });
+      const calls = supervisor.timeline.filter(entry => entry.type === "CALL" && entry.delegation !== undefined);
+      assert.equal(calls.length, 1, path);
+      const delegation = calls[0]!.type === "CALL" ? calls[0]!.delegation! : undefined;
+      assert.equal(delegation?.workerRef, "air-agent@1.0.0", path);
+      assert.ok(delegation?.activationId.startsWith(`${task.childRunId}/act/`), path);
+
+      const waiting = await client5(`${path}.agentRun.waitingSupervisor`).agentRun(runIdOf(`slice5:${path}.agentRun.waitingSupervisor`));
+      const wait = waiting.phases[0]!.toolWait!;
+      assert.ok(isWorkerWait(wait), path);
+      assert.equal(wait.toolName, "agent:desk-checker@1.0.0", path);
+      assert.equal(wait.approvalId, null, path);
+      const worker = await client5(`${path}.agentRun.waitingWorker`).agentRun(wait.childRunId!);
+      assert.equal(worker.phases[0]!.toolWait!.waitKind, "APPROVAL", path);
+      assert.ok(!isWorkerWait(worker.phases[0]!.toolWait!), path);
+    }
+  });
+
+  it("knows a Foundry runs supervisors from its continue-worker route (slice 5), and one before it does not", () => {
+    for (const name of ["slice5:secured.profile", "slice5:open.profile"]) assert.ok(servesSupervisors(recorded(name).body as FoundryProfile), name);
+    for (const name of ["slice4:secured.profile", "slice4:open.profile"]) assert.ok(!servesSupervisors(recorded(name).body as FoundryProfile), name);
+  });
+
+  it("reads a tool wait recorded before slice 5, which has no waitKind, as an approval", async () => {
+    const run = recorded("secured.agentRun").body as { phases: { toolWait: unknown }[] };
+    assert.ok(run.phases.every(phase => phase.toolWait === null || !isWorkerWait(phase.toolWait as never)));
+    assert.ok(!isWorkerWait({ toolCallId: "c", approvalId: "a", toolName: "t" }));
+  });
+});
+
 describe("route table", () => {
-  it("matches Foundry's served OpenAPI (slice 4): every method, path and permission", () => {
-    const openapi = recorded("slice4:secured.openapi").body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
-    for (const [name, operation] of Object.entries(FOUNDRY_OPERATIONS)) {
-      const documented = openapi.paths[operation.path]?.[operation.method.toLowerCase()];
-      assert.ok(documented, `${name}: ${operation.method} ${operation.path} is served`);
-      assert.equal(documented["x-dcp-permission"], operation.permission, name);
+  it("matches Foundry's served OpenAPI (slices 4 and 5): every method, path and permission", () => {
+    for (const recording of ["slice4:secured.openapi", "slice5:secured.openapi"]) {
+      const openapi = recorded(recording).body as { paths: Record<string, Record<string, { "x-dcp-permission"?: string }>> };
+      for (const [name, operation] of Object.entries(FOUNDRY_OPERATIONS)) {
+        const documented = openapi.paths[operation.path]?.[operation.method.toLowerCase()];
+        assert.ok(documented, `${recording} ${name}: ${operation.method} ${operation.path} is served`);
+        assert.equal(documented["x-dcp-permission"], operation.permission, `${recording} ${name}`);
+      }
     }
   });
 

@@ -2,7 +2,8 @@
 
 Status: **proposed design, for review**, except section 1.1 (`http-transport`, wave 0, implemented 2026-12-08) and
 section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09), section 10 (wave 3, agent
-editing, implemented 2026-12-09) and section 11 (wave 4, composition editing, implemented 2026-12-10). The model, the management routes and the decisions are in unfurl-foundry
+editing, implemented 2026-12-09) and section 11 (wave 4, composition editing, implemented 2026-12-10) and section 12 (wave 5, supervisor, implemented
+2026-12-10). The model, the management routes and the decisions are in unfurl-foundry
 [HLD-agent-configurator-and-console](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) (called "the
 HLD" below); this document is how the webapp is built on them.
 
@@ -123,7 +124,8 @@ error. It re-exports `FetchLike` and `FetchResponseLike`, so its callers' import
   `AGENT_WAITING` the waiting marker with its approval or escalation.
 - **Composition runs.** The checkpoint from `POST /compositions/query`, refreshed with backoff while not terminal
   (there is no composition stream today), and the history route afterwards. A task opens its agent's run; a
-  delegation event opens the worker's run; handoffs advance the handoff counter.
+  supervisor's agent-tool call opens the worker's run (from checkpoint histories in wave 5, 12.6; from the events
+  `TASK_CHANGED` and `DELEGATION_CHANGED` in wave 2); handoffs advance the handoff counter.
 - **Waits.** Listed from `GET /management/waits` (HLD 4.4); each item carries its allowed decisions, its resolution
   route and the permission it needs, and the Console offers exactly those decisions through that route. A tool
   approval's arguments are fetched from `GET /management/approvals` when the person opens it. Composition waits
@@ -255,8 +257,8 @@ that need them.
     `response`. The drawing's own nodes and edges take ids no node or edge of the graph uses: the preferred id
     (`output-gate`, `response`, `to-gate:<task>`, `gate-to-response`), or else the first free `<preferred>#<n>`
     counting from 2. A drawing element is found by its kind, never by its id.
-  - `SUPERVISOR` and `HANDOFF` answer `{kind: "UNSUPPORTED_PATTERN", pattern}` until their waves (5 and 6). `ROUTER`
-    is drawn from wave 4 (11.5). Foundry answers only `GRAPH` before its slice 4.
+  - `HANDOFF` answers `{kind: "UNSUPPORTED_PATTERN", pattern}` until its wave (6). `ROUTER` is drawn from wave 4
+    (11.5) and `SUPERVISOR` from wave 5 (12.5). Foundry answers only `GRAPH` before its slice 4.
   - A cycle in `GRAPH` edges, which Foundry's validation refuses, answers `{kind: "INVALID_GRAPH"}` and is never
     drawn.
 - **The phase graph** reuses the `GRAPH` layering over phases, with dependencies and conditional edges as its edges.
@@ -570,7 +572,8 @@ draft goes to the dry-run validate route and the webapp shows the answer.
   `GET /management/compositions` (`servesCompositionListing`, Foundry from slice 4). A Foundry that serves composition
   views without it (before slice 4), or whose profile cannot be read, keeps wave 1's form that opens a composition by
   its exact `id@version`.
-- **Patterns offered.** `GRAPH`, `SINGLE` and `ROUTER`, the patterns Foundry runs from slice 4. `SUPERVISOR` and
+- **Patterns offered.** `GRAPH`, `SINGLE` and `ROUTER`, the patterns Foundry runs from slice 4 (wave 5 adds `SUPERVISOR` for a
+  Foundry from slice 5, 12.1). `SUPERVISOR` and
   `HANDOFF` are not offered: Foundry refuses them with `PATTERN_NOT_AVAILABLE` until its slices 5 and 6. The new
   screen without a pattern, or with one not offered, says so ("This Foundry cannot run the X pattern yet: Foundry
   refuses it with PATTERN_NOT_AVAILABLE, so it is not edited here.") and links the offered patterns; a composition
@@ -739,3 +742,174 @@ panel is guessed: a status the history does not answer is shown as pending.
   request bodies sent and the deployment root redacted. The router runs recorded are the matching branch chosen
   (`history.routed`), `NO_ROUTE_MATCHED` (`history.unroutable`) and the fallback (`history.fallback`); the Console
   pages history at 200, as the recordings do.
+
+## 12. Wave 5: supervisor
+
+Built on Foundry Phase 10 slice 5 (Foundry
+[LLD-agent-configurator-and-console 4.2, 6 and 7](../../unfurl-foundry/docs/LLD-agent-configurator-and-console.md)). The
+Configurator draws and edits `SUPERVISOR` compositions, whose workers are the supervisor agent's agent tools. The
+Console follows a run down: from a composition task to the agent run it started, and from a supervisor's run to each
+worker's run. It also shows a supervisor that waits on its worker. Everything comes from checkpoint histories
+(`source: CHECKPOINT`) and the run view.
+
+**Wave 2 owns two pieces (decided 2026-12-10),** because wave 2 reads event histories and resolves waits:
+- the same drill-down from event histories (`DELEGATION_CHANGED`, and `TASK_CHANGED` with its `childRunId`);
+- the `continue-worker` decision in the waits screen.
+
+### 12.1 What wave 5 serves
+
+| Route (under the webapp's base path) | Screen | Foundry routes (permission) |
+|---|---|---|
+| `/configurator/compositions/new?pattern=SUPERVISOR` | a new `SUPERVISOR` draft | as 11.1 |
+| `/configurator/compositions/:ref` | a `SUPERVISOR` canvas with its workers | unchanged |
+| `/console/runs/compositions/:runId` | each task links to the agent run it started | unchanged: the history's tasks carry `childRunId` |
+| `/console/runs/agents/:runId` | the **Workers** panel and the worker wait | unchanged: the history's `CALL` entries carry `delegation`, and the run view's `toolWait` carries `waitKind` and `childRunId` |
+
+- **Where `SUPERVISOR` is offered.** It is offered beside wave 4's patterns when both of these hold:
+  - composition authoring is served (11.1);
+  - the profile's `routes` include `POST /management/agents/continue-worker` (`servesSupervisors`). Foundry serves
+    that route from slice 5, the slice that runs supervisors.
+
+  Otherwise `SUPERVISOR` keeps wave 4's sentence: "This Foundry cannot run the SUPERVISOR pattern yet: Foundry refuses
+  it with PATTERN_NOT_AVAILABLE, so it is not edited here." A Foundry before slice 5 refuses the pattern exactly so.
+  When the profile cannot be read, that failure is shown and `SUPERVISOR` is not offered.
+- **Drawing does not depend on that check.** A view whose `pattern` is `SUPERVISOR` is drawn whatever the profile
+  says, since only a Foundry that runs supervisors answers one.
+- **Drill-down from checkpoint histories.**
+  - A composition task's agent run is its `childRunId` in the history's run summary (Foundry 6.3).
+  - A worker's run is the `delegation.childRunId` of its supervisor's agent-tool `CALL`.
+  - A task never dispatched, and an agent-tool call whose worker never started, carry neither, and nothing links.
+  - An event-sourced history has neither field in this wave (wave 2).
+- **The worker wait.** A phase whose `toolWait.waitKind` is `WORKER` waits on the worker run `toolWait.childRunId`.
+  The run shows the wait and links that run. It says how the wait ends: "Foundry continues the supervisor with
+  continue-worker once that run finishes; this Console does not offer wait decisions yet." No decision is offered
+  (wave 2).
+
+### 12.2 `foundry-client` additions
+
+- **Types:**
+  - `FoundryToolWait` gains `waitKind` and `childRunId`. `waitKind` is `APPROVAL` or `WORKER`; it is absent before
+    slice 5, which means an approval. `childRunId` is `null` for an approval. `approvalId` is `null` for a worker wait.
+  - `FoundryCallEntry` gains `delegation?: {workerRef, childRunId, activationId}`. It is present on an agent tool's
+    `TOOL` call whose worker started.
+  - `FoundryTaskRun` gains `childRunId?` and `activationId?`: the task's latest activation and the agent run it
+    started. A task never dispatched has neither.
+- **`servesSupervisors(profile)`** is true when the profile's `routes` include
+  `POST /management/agents/continue-worker`.
+- **No new call.** A worker's run and a task's run are agent runs, read with `agentRun` and `agentHistory`.
+  `continue-worker` is wave 2's.
+
+### 12.3 The draft
+
+- **A new `SUPERVISOR` composition** is 11.3's common fields with one task, `supervise`, and no edges, as `SINGLE`.
+  - Its agent is the first agent `GET /management/agents` lists that declares an agent tool (a `toolRefs` entry
+    starting `agent:`). If none does, it is the first listed agent, and Foundry's `SUPERVISOR_WITHOUT_WORKERS` stands
+    on the task's agent until the author picks a supervisor. With no agent listed, it is empty, as in 11.3.
+  - Its task's `toolScope` and `permissionScope` each list that agent's agent tools (`agent:<worker>`). A composition task
+    narrows its agent to its scopes, so Foundry refuses a supervisor task whose scopes leave out a worker with
+    `SUPERVISOR_WORKER_OUT_OF_SCOPE` on that scope (Foundry configurator LLD 4.2, "The supervisor's scopes"). With no
+    agent listed, both are empty.
+  - A supervisor has exactly its one task. Adding a task is refused with "A SUPERVISOR composition has exactly its one
+    task; its workers are its agent's agent tools." Renaming the task works as in 11.3.
+- **Choosing the supervisor's agent** refills both scopes: the agent tools of the agent chosen before are removed, the
+  new agent's are added, and anything else the author listed stays. When the agents could not be listed the agent is a
+  text field (11.4) and the scopes are left as they are; Foundry's issue then stands on any scope that misses a worker.
+
+### 12.4 The editor
+
+- **The task's agent** is chosen as in 11.4. Each agent that declares agent tools is listed with them, for example
+  `desk-lead@1.0.0 (workers: writer@1.0.0)`, so the author can see which agents can supervise.
+- **The Supervisor panel** (LLD 5, "Pattern editors"):
+  - It lists the workers from Foundry's last accepted view (`workers`), each linked to its agent. Nothing is derived
+    in the browser.
+  - It says where workers are changed: "Workers are the supervisor agent's agent tools: change them on that agent."
+    It links the agent's screen, which offers "Edit as a new version" or "Save as new" (wave 3). The agent editor
+    already offers agent tools and `delegationPolicy.maxDepth` (10.4).
+  - While the view lists no workers, the panel says so. Foundry's `SUPERVISOR_WITHOUT_WORKERS` lands on the task's
+    agent field.
+- **The scopes** stay editable as in 11.4. Foundry's `SUPERVISOR_WORKER_OUT_OF_SCOPE` lands on the scope field that
+  misses a worker, naming the missing agent tools.
+- **The canvas, validation, save and run** are exactly 11.4's.
+
+### 12.5 `graph-layout`: the `SUPERVISOR` layout
+
+- **New kinds:** node kind `WORKER` and edge kind `DELEGATION`.
+- **The shape check (`supervisorShapeProblem`).** `patternLayout("SUPERVISOR", graph)` accepts this shape:
+  - exactly one `TASK` node (the supervisor) and any number of `WORKER` nodes;
+  - edges that are all `DELEGATION` edges from the supervisor to a worker, one into each worker.
+
+  Anything else answers `{kind: "INVALID_GRAPH", reason}`, never a guessed drawing. A supervisor without workers is
+  drawn: the picture is what the view lists, and the panel says why it is empty.
+- **Positions:**
+  - the supervisor is on the first row, in the first column;
+  - the workers are on the second row, from the second column, in view order;
+  - the output gate follows in the first column, on the row after the workers (the second row when there are none),
+    and the response node is below it.
+
+  The supervisor leads into the gate. A worker's result returns through its delegation, so no edge leaves a worker.
+  The gate and response ids are fresh as in 9.3.
+- **`compositionFlow`** adds, for a `SUPERVISOR` view, one `WORKER` node per `workers` entry:
+  - its label is the worker's agent and its detail is "worker of <task>";
+  - its id is fresh against the task ids (preferred `worker:<agentRef>`);
+  - a `DELEGATION` edge labelled "agent tool" leads into it from its supervisor task.
+
+  Workers get no run overlay. Their runs are the supervisor run's children, opened from its Workers panel.
+
+### 12.6 Drill-down in runs
+
+- **Composition runs.**
+  - The task table gains an **Agent run** column. A task with a `childRunId` links to that agent run
+    (`/console/runs/agents/:childRunId`); the others say "not started".
+  - A `SUPERVISOR` canvas lists its workers under the tasks. Their runs are found from the supervisor task's run.
+- **Agent runs.**
+  - **Workers panel.** It is shown when the history has `CALL` entries with `delegation`, one row per delegation in
+    timeline order: the worker agent (linked), the worker run (linked), the call's status and failure code, and when.
+  - **The timeline.** An agent-tool call's row names its worker and links the worker run.
+  - **The worker wait.** A phase waiting on its worker gets the overlay note "waits for worker run <id>" (an approval
+    keeps "waits for approval <id> of <tool>").
+  - **The Worker wait panel.** It names the phase, the worker (from the agent tool's name) and the linked worker run,
+    with 12.1's sentence on how the wait ends.
+
+### 12.7 Tests (wave 5)
+
+- **Client:** the new fields decoded from the slice-5 recordings (a task's `childRunId`, a `CALL`'s `delegation`, a
+  `WORKER` tool wait); `servesSupervisors` on slice-5 and slice-4 profiles; `FOUNDRY_OPERATIONS` still matches the
+  slice-5 `/openapi.json`.
+- **Layouts:**
+  - the `SUPERVISOR` picture's rows: supervisor, workers, gate, response;
+  - a supervisor without workers;
+  - `INVALID_GRAPH` for two tasks, an edge between tasks, a worker without a delegation, and a delegation from a
+    worker.
+- **Views:** `compositionFlow`'s workers with fresh ids and delegation edges; the worker-wait overlay note.
+- **Draft model:** the new `SUPERVISOR` request, its agent choice and its scopes; choosing another agent refills the
+  scopes and keeps the author's other entries; adding a task refused.
+- **Editor**, replaying the recordings in both identity paths:
+  - `SUPERVISOR` is offered only with `servesSupervisors`;
+  - `SUPERVISOR_WITHOUT_WORKERS` lands on the task's agent;
+  - choosing the supervisor fills both scopes; `SUPERVISOR_WORKER_OUT_OF_SCOPE` lands on a scope the author emptied;
+  - an accepted draft lists its workers and draws them;
+  - Run saves, starts and opens the run.
+- **Console:**
+  - a recorded supervisor composition run links its task to its agent run;
+  - that run's Workers panel links the worker's run;
+  - a supervisor waiting on its worker shows the Worker wait panel with the worker run linked and no decision.
+- **Real Foundry.** `scripts/verify-foundry-webapp.mjs` adds a supervisor check on the secured and open mounts,
+  hosted and standalone:
+  - It creates a supervisor agent through Foundry's create route. The agent's only tool is
+    `agent:<UNFURL_FOUNDRY_AGENT>`, with `delegationPolicy.maxDepth: 1`.
+  - It opens New composition with `SUPERVISOR`, chooses that agent, and waits until Foundry accepts the draft and the
+    canvas draws the worker. Choosing the agent filled both scopes with its agent tool.
+  - It saves and runs the composition. On the run it follows the task's agent run, then the Workers panel's worker
+    run, which is a completed run of the gate's agent.
+
+  The Foundries must be built from slice 5, and the token needs `agent:<UNFURL_FOUNDRY_AGENT>` (an agent tool's
+  permission, Foundry LLD 6.2). The model provider of those Foundries must call an offered agent tool: the
+  recordings' delegating provider stub does.
+- **Fixtures.** `packages/foundry-client/fixtures/foundry-slice5-recorded.json` is recorded from two real Foundry
+  servers built from slice 5, secured and open with both stores.
+  - The provider is a stub that calls the first agent tool it is offered, then answers.
+  - One supervisor composition run completes through its worker (`history.supervised`, the supervisor's
+    `agentRun.supervisor`, `agentHistory.supervisor` and the worker's `agentRun.worker`).
+  - One supervisor waits on a worker whose created tool needs approval (`agentRun.waitingSupervisor`).
+  - A supervisor draft whose scopes leave out its worker (`validate.outOfScope`).
+  - The request bodies are recorded as sent, and the deployment root is redacted.

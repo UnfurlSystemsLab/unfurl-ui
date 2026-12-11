@@ -9,8 +9,8 @@ import { routerOutcome, runOverlay, type RouterOutcome } from "../views.js";
 import { CompositionCanvas } from "./CompositionScreen.js";
 
 /**
- * A composition run in the Console (LLD 9.1, 9.4 and 11.6), drawn from its history's content-free summary: the router's
- * outcome (a `ROUTER` only), the canvas with each task's status, the counters and the timeline. The query route is not used, because its checkpoint carries the run's
+ * A composition run in the Console (LLD 9.1, 9.4, 11.6 and 12.6), drawn from its history's content-free summary: the router's
+ * outcome (a `ROUTER` only), the canvas with each task's status and the agent run it started, the counters and the timeline. The query route is not used, because its checkpoint carries the run's
  * input. While the run is not terminal it is re-read with backoff.
  */
 export function CompositionRunScreen() {
@@ -51,7 +51,10 @@ export function CompositionRunScreen() {
   );
 }
 
-/** The composition's canvas with the run's task statuses and, for a `ROUTER`, the Routing panel (LLD 11.6). */
+/**
+ * The composition's canvas with the run's task statuses and each task's agent run (LLD 12.6: the history's `childRunId`, so a
+ * supervisor task opens the run where its workers are), and, for a `ROUTER`, the Routing panel (LLD 11.6).
+ */
 function RunCanvas({ history }: { readonly history: FoundryHistory<FoundryCompositionRunSummary> }) {
   const { client, tenantId } = useFoundrySession();
   const ref = history.run.compositionRef;
@@ -60,9 +63,10 @@ function RunCanvas({ history }: { readonly history: FoundryHistory<FoundryCompos
   if (view.state === "failed") return <FailureNotice error={view.error} action={`The view of ${ref} could not be read`} />;
   const overlay = runOverlay(history.run.tasks.map(task => ({ id: task.taskId, status: task.status, errorCode: null })));
   const routing = routerOutcome(view.value, history.run);
+  const taskRuns = new Map(history.run.tasks.map(task => [task.taskId, task.childRunId ?? null]));
   return <>
     {routing && <RoutingPanel outcome={routing} errorMessage={history.run.errorMessage} />}
-    <CompositionCanvas view={view.value} overlay={overlay} />
+    <CompositionCanvas view={view.value} overlay={overlay} taskRuns={taskRuns} />
   </>;
 }
 

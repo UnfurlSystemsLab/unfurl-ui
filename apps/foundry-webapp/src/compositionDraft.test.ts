@@ -1,12 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { FoundryCompositionRequest, FoundryCompositionSource } from "@unfurl/foundry-client";
+import type { FoundryAgentSummary, FoundryCompositionRequest, FoundryCompositionSource, FoundryProfile } from "@unfurl/foundry-client";
 import {
+  BASE_PATTERNS,
+  EDITABLE_PATTERNS,
   addTask,
   classifierOf,
   conditionAt,
+  defaultTaskAgent,
   draftFromCompositionSource,
   newCompositionRequest,
+  offeredPatterns,
   onNoRouteOf,
   removeTask,
   renameReferences,
@@ -14,9 +18,11 @@ import {
   setClassifier,
   setConditionAt,
   setOnNoRoute,
+  setSupervisorAgent,
+  taskAgentChoices,
   taskIds
 } from "./compositionDraft.js";
-import { edgesOf, getAt } from "./draft.js";
+import { edgesOf, getAt, setAt } from "./draft.js";
 import { AGENT_DRAFTS, COMPOSITION_DRAFTS, createDraftRepository, createDraftStore, draftSlotKey, newCompositionSlot } from "./draftStore.js";
 import { memoryStorage, recorded, recordedBody } from "./testSupport.js";
 
@@ -50,6 +56,57 @@ describe("new compositions (LLD 11.3)", () => {
     const draft = draftFromCompositionSource(source);
     assert.equal(draft.sourceRef, "triage@1.0.0");
     assert.deepEqual(draft.request.definition, { ...source.definition, version: "" });
+  });
+});
+
+describe("new supervisors (LLD 12.1 and 12.3)", () => {
+  it("starts a new SUPERVISOR exactly as the request recorded from Foundry: one task, no edges, its workers in both scopes", () => {
+    const choices = taskAgentChoices(recordedBody<FoundryAgentSummary[]>("slice5:secured.agents"));
+    const request = newCompositionRequest("SUPERVISOR", "desk-lead@1.0.0", choices);
+    assert.deepEqual({ definition: { ...request.definition, id: "desk" } }, recorded("slice5:secured.validate.supervisor").request.body);
+    assert.deepEqual(taskIds(request), ["supervise"]);
+    assert.deepEqual(edgesOf(request), []);
+  });
+
+  it("starts a supervisor with the first listed agent that has workers, else the first listed agent", () => {
+    const choices = taskAgentChoices(recordedBody<FoundryAgentSummary[]>("slice5:secured.agents"));
+    assert.deepEqual(choices.find(choice => choice.ref === "desk-lead@1.0.0")?.workers, ["air-agent@1.0.0"]);
+    assert.deepEqual(choices.find(choice => choice.ref === "air-agent@1.0.0")?.workers, []);
+    const first = choices.find(choice => choice.workers.length > 0)!.ref;
+    assert.equal(defaultTaskAgent("SUPERVISOR", choices), first);
+    assert.equal(defaultTaskAgent("ROUTER", choices), choices[0]!.ref);
+    assert.equal(defaultTaskAgent("SUPERVISOR", choices.filter(choice => choice.workers.length === 0)), choices.filter(choice => choice.workers.length === 0)[0]!.ref);
+    assert.equal(defaultTaskAgent("SUPERVISOR", []), null);
+  });
+
+  it("offers SUPERVISOR only on a Foundry that serves continue-worker (slice 5), and wave 4's patterns otherwise", () => {
+    assert.deepEqual(offeredPatterns(recordedBody<FoundryProfile>("slice5:secured.profile")), EDITABLE_PATTERNS);
+    assert.deepEqual(offeredPatterns(recordedBody<FoundryProfile>("slice5:open.profile")), EDITABLE_PATTERNS);
+    assert.deepEqual(offeredPatterns(recordedBody<FoundryProfile>("slice4:secured.profile")), BASE_PATTERNS);
+    assert.deepEqual(offeredPatterns(undefined), BASE_PATTERNS);
+  });
+
+  it("refills both scopes on another agent: the old agent's tools go, the new one's come, the author's other entries stay", () => {
+    const choices = [{ ref: "lead@1", workers: ["writer@1", "checker@1"] }, { ref: "other@1", workers: ["checker@1", "reader@2"] },
+      { ref: "plain@1", workers: [] }];
+    const request = newCompositionRequest("SUPERVISOR", "lead@1", choices);
+    assert.deepEqual(getAt(request, "/definition/tasks/0/toolScope"), ["agent:writer@1", "agent:checker@1"]);
+    const edited = setAt(request, "/definition/tasks/0/permissionScope", ["lookup", "agent:writer@1", "agent:checker@1"]);
+    const other = setSupervisorAgent(edited, "other@1", choices);
+    assert.equal(getAt(other, "/definition/tasks/0/target/agentRef"), "other@1");
+    assert.deepEqual(getAt(other, "/definition/tasks/0/toolScope"), ["agent:checker@1", "agent:reader@2"]);
+    assert.deepEqual(getAt(other, "/definition/tasks/0/permissionScope"), ["lookup", "agent:checker@1", "agent:reader@2"]);
+    assert.deepEqual(getAt(setSupervisorAgent(other, "plain@1", choices), "/definition/tasks/0/permissionScope"), ["lookup"]);
+    // An agent the list does not hold changes only the agent: its workers are unknown, so Foundry judges the scopes.
+    const typed = setSupervisorAgent(other, "typed@1", choices);
+    assert.equal(getAt(typed, "/definition/tasks/0/target/agentRef"), "typed@1");
+    assert.deepEqual(getAt(typed, "/definition/tasks/0/toolScope"), ["agent:checker@1", "agent:reader@2"]);
+    assert.deepEqual(getAt(newCompositionRequest("SUPERVISOR", null), "/definition/tasks/0/toolScope"), []);
+  });
+
+  it("refuses a second task in a supervisor, whose workers are its agent's agent tools", () => {
+    assert.throws(() => addTask(newCompositionRequest("SUPERVISOR", null), "second", null),
+      /A SUPERVISOR composition has exactly its one task; its workers are its agent's agent tools/);
   });
 });
 

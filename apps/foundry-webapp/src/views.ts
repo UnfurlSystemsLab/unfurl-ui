@@ -3,12 +3,14 @@
  * that `graph-layout` positions, and a run's statuses turned into the overlay `FlowPicture` draws. Pure functions: no React,
  * no requests, and nothing added that Foundry did not answer (the output gate and response node are the layout's own).
  */
-import type {
-  FoundryAgentView,
-  FoundryBackEdgeView,
-  FoundryCompositionView,
-  FoundryItemStatus,
-  FoundryLoopView
+import {
+  isWorkerWait,
+  type FoundryAgentView,
+  type FoundryBackEdgeView,
+  type FoundryCompositionView,
+  type FoundryItemStatus,
+  type FoundryLoopView,
+  type FoundryToolWait
 } from "@unfurl/foundry-client";
 import type { FlowEdge, FlowNode } from "@unfurl/graph-layout";
 
@@ -73,20 +75,42 @@ export function phaseGraphFlow(view: FoundryAgentView): { readonly nodes: FlowNo
 }
 
 /**
- * View Builder: a composition's tasks and edges for `graph-layout` (LLD 9.3 and 11.5). A conditional edge is labelled with its
- * condition; in a `ROUTER` view, the edge into the `onNoRoute` fallback is labelled "no branch matched (onNoRoute)" and the
- * fallback's detail says "fallback", from the view's `routing`.
+ * View Builder: a composition's tasks and edges for `graph-layout` (LLD 9.3, 11.5 and 12.5). A conditional edge is labelled
+ * with its condition; in a `ROUTER` view, the edge into the `onNoRoute` fallback is labelled "no branch matched (onNoRoute)"
+ * and the fallback's detail says "fallback", from the view's `routing`. A `SUPERVISOR` view adds one `WORKER` node per entry
+ * of the view's `workers` (Foundry's answer, nothing derived here), joined from its supervisor task by a `DELEGATION` edge
+ * labelled "agent tool"; worker ids are fresh against the task ids, so any task id Foundry accepts is drawn.
  */
 export function compositionFlow(view: FoundryCompositionView): { readonly nodes: FlowNode[]; readonly edges: FlowEdge[] } {
   const fallback = fallbackOf(view);
-  return {
-    nodes: view.tasks.map(task => ({ id: task.id, label: task.id, kind: "TASK",
-      detail: task.id === fallback ? `${task.agentRef} (fallback)` : task.agentRef })),
-    edges: view.edges.map(edge => ({
-      id: `edge:${edge.from}->${edge.to}`, from: edge.from, to: edge.to, kind: "FLOW",
-      ...(edge.to === fallback ? { label: FALLBACK_EDGE_LABEL } : edge.when === null ? {} : { label: edge.when })
-    }))
-  };
+  const nodes: FlowNode[] = view.tasks.map(task => ({ id: task.id, label: task.id, kind: "TASK",
+    detail: task.id === fallback ? `${task.agentRef} (fallback)` : task.agentRef }));
+  const edges: FlowEdge[] = view.edges.map(edge => ({
+    id: `edge:${edge.from}->${edge.to}`, from: edge.from, to: edge.to, kind: "FLOW",
+    ...(edge.to === fallback ? { label: FALLBACK_EDGE_LABEL } : edge.when === null ? {} : { label: edge.when })
+  }));
+  if (view.pattern === "SUPERVISOR") {
+    const taken = new Set(nodes.map(node => node.id));
+    const edgeIds = new Set(edges.map(edge => edge.id));
+    for (const worker of view.workers) {
+      const id = freshId(`worker:${worker.agentRef}`, taken);
+      nodes.push({ id, label: worker.agentRef, kind: "WORKER", detail: `worker of ${worker.supervisorTaskId}` });
+      edges.push({ id: freshId(`delegation:${worker.supervisorTaskId}->${id}`, edgeIds), from: worker.supervisorTaskId, to: id,
+        kind: "DELEGATION", label: DELEGATION_EDGE_LABEL });
+    }
+  }
+  return { nodes, edges };
+}
+
+/** The label of a supervisor's edge into a worker. */
+export const DELEGATION_EDGE_LABEL = "agent tool";
+
+/** Id helper: `preferred` when unused, else the first free `<preferred>#<n>` from 2; the chosen id is added to `taken`. */
+function freshId(preferred: string, taken: Set<string>): string {
+  let id = preferred;
+  for (let n = 2; taken.has(id); n++) id = `${preferred}#${n}`;
+  taken.add(id);
+  return id;
 }
 
 /** The label of the edge into a router's fallback. */
@@ -197,19 +221,29 @@ export function overlayStatus(status: FoundryItemStatus): OverlayStatus | undefi
 }
 
 /**
- * The run overlay for a graph: each item's status, with its error code or, for a tool wait, the tool and approval it waits
- * on. Items in `PENDING` are left undrawn.
+ * The run overlay for a graph: each item's status, with its error code or, for a tool wait, what it waits on: the worker run
+ * of a supervisor's agent tool (LLD 12.6), or the approval of a tool. Items in `PENDING` are left undrawn.
  */
 export function runOverlay(items: readonly { readonly id: string; readonly status: FoundryItemStatus; readonly errorCode: string | null;
-  readonly toolWait?: { readonly toolName: string; readonly approvalId: string } | null }[]): ReadonlyMap<string, OverlayMark> {
+  readonly toolWait?: FoundryToolWait | null }[]): ReadonlyMap<string, OverlayMark> {
   const overlay = new Map<string, OverlayMark>();
   for (const item of items) {
     const status = overlayStatus(item.status);
     if (!status) continue;
-    const note = item.toolWait ? `waits for approval ${item.toolWait.approvalId} of ${item.toolWait.toolName}` : item.errorCode ?? undefined;
+    const note = item.toolWait ? waitNote(item.toolWait) : item.errorCode ?? undefined;
     overlay.set(item.id, note === undefined ? { status } : { status, note });
   }
   return overlay;
+}
+
+/** The visible note of a tool wait: the worker run a supervisor waits on, or the approval a tool waits for. */
+export function waitNote(wait: FoundryToolWait): string {
+  return isWorkerWait(wait) ? `waits for worker run ${wait.childRunId}` : `waits for approval ${wait.approvalId ?? ""} of ${wait.toolName}`;
+}
+
+/** The worker agent an agent tool's name names (`agent:<id>@<version>`), or the name itself when it is not an agent tool. */
+export function workerOfTool(toolName: string): string {
+  return toolName.startsWith("agent:") ? toolName.slice("agent:".length) : toolName;
 }
 
 /**

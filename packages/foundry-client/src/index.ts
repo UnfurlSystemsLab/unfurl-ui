@@ -4,6 +4,7 @@
  * (`ManagementViews`, `ConfiguratorViews`, `CheckpointHistoryProjector`). Wave 1 carries the read-only calls; wave 3 adds
  * agent editing (LLD 10.2): an agent's editable source, the dry-run validate route, create, start, and the model and tool
  * choices. Wave 4 adds composition editing (LLD 11.2): discovery, a composition's editable source, validate, create and start.
+ * Wave 5 adds no call (LLD 12.2): the supervisor fields of the run view and histories, and `servesSupervisors`.
  */
 import { HttpApiError, createHttpTransport, queryString, type AccessTokenProvider, type FetchLike, type HttpMethod } from "@unfurl/http-transport";
 
@@ -94,8 +95,23 @@ export type FoundryCompositionView = {
   readonly workers: readonly { readonly supervisorTaskId: string; readonly agentRef: string }[];
 };
 
-/** A phase's tool-approval wait identity; the arguments stay protected. */
-export type FoundryToolWait = { readonly toolCallId: string; readonly approvalId: string; readonly toolName: string };
+/**
+ * A phase's tool wait identity; the arguments stay protected (Foundry `ToolWaitView`). An `APPROVAL` wait has its `approvalId`;
+ * a `WORKER` wait (from Foundry slice 5, LLD 12.2) is a supervisor waiting on its worker's run `childRunId`, the agent tool
+ * `toolName` having started it. Before slice 5 `waitKind` is absent, and the wait is an approval.
+ */
+export type FoundryToolWait = {
+  readonly toolCallId: string;
+  readonly approvalId: string | null;
+  readonly toolName: string;
+  readonly waitKind?: "APPROVAL" | "WORKER" | string;
+  readonly childRunId?: string | null;
+};
+
+/** True for a supervisor's wait on its worker run (LLD 12.1). */
+export function isWorkerWait(wait: FoundryToolWait): wait is FoundryToolWait & { readonly waitKind: "WORKER"; readonly childRunId: string } {
+  return wait.waitKind === "WORKER" && typeof wait.childRunId === "string" && wait.childRunId !== "";
+}
 
 /** One phase of an agent run. */
 export type FoundryPhaseRun = {
@@ -129,13 +145,18 @@ export type FoundryAgentRun = {
 /** The content-free agent run summary of a history (never the output). */
 export type FoundryAgentRunSummary = Omit<FoundryAgentRun, "tenantId" | "agentId" | "agentVersion" | "output"> & { readonly agentRef: string };
 
-/** One composition task of a run summary. */
+/**
+ * One composition task of a run summary. From Foundry slice 5 (LLD 12.2) a dispatched task names its latest activation and
+ * the agent run it started; a task never dispatched has neither.
+ */
 export type FoundryTaskRun = {
   readonly taskId: string;
   readonly status: FoundryItemStatus;
   readonly attempts: number;
   readonly startedAt: FoundryInstant | null;
   readonly completedAt: FoundryInstant | null;
+  readonly childRunId?: string;
+  readonly activationId?: string;
 };
 
 /** The content-free composition run summary of a history (no input or output). */
@@ -161,7 +182,13 @@ export type FoundryCheckpointEntry = {
   readonly pendingWait: { readonly kind: string; readonly referenceId: string } | null;
 };
 
-/** An external call of the run (model, tool or child agent), with its latest journal status; never its request or result. */
+/** The worker an agent tool's call started (Foundry slice 5, LLD 12.2): the worker agent, its run and the activation. */
+export type FoundryDelegation = { readonly workerRef: string; readonly childRunId: string; readonly activationId: string };
+
+/**
+ * An external call of the run (model, tool or child agent), with its latest journal status; never its request or result. An
+ * agent tool's `TOOL` call whose worker started carries `delegation`.
+ */
 export type FoundryCallEntry = {
   readonly type: "CALL";
   readonly callId: string;
@@ -171,6 +198,7 @@ export type FoundryCallEntry = {
   readonly failureCode: string | null;
   readonly at: FoundryInstant;
   readonly updatedAt: FoundryInstant;
+  readonly delegation?: FoundryDelegation;
 };
 
 /** One timeline entry, ordered by time. */
@@ -553,6 +581,15 @@ export function servesAgentAuthoring(profile: FoundryProfile): boolean {
  */
 export function servesCompositionAuthoring(profile: FoundryProfile): boolean {
   return profile.routes.includes("POST /management/compositions");
+}
+
+/**
+ * True when the Foundry runs supervisors: the profile serves `POST /management/agents/continue-worker`, which Foundry adds in
+ * the slice that runs the `SUPERVISOR` pattern (its slice 5; LLD 12.1). A Foundry before it refuses the pattern with
+ * `PATTERN_NOT_AVAILABLE`, so the editor does not offer it there.
+ */
+export function servesSupervisors(profile: FoundryProfile): boolean {
+  return profile.routes.includes("POST /management/agents/continue-worker");
 }
 
 /** Splits an exact `id@version` reference; anything else is refused, as Foundry refuses it. */

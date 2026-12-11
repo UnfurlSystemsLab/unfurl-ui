@@ -1,20 +1,29 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { isTerminalRunStatus, type FoundryAgentRun, type FoundryAgentRunSummary, type FoundryHistory } from "@unfurl/foundry-client";
+import {
+  isTerminalRunStatus,
+  isWorkerWait,
+  type FoundryAgentRun,
+  type FoundryAgentRunSummary,
+  type FoundryCallEntry,
+  type FoundryDelegation,
+  type FoundryHistory
+} from "@unfurl/foundry-client";
 import { LoopPanel, PhaseGraphPanel } from "../AgentPictures.js";
 import { useFoundrySession } from "../FoundryContext.js";
 import { readWholeHistory } from "../history.js";
 import { useLoad, useWatchedRun } from "../hooks.js";
 import { CountersTable, FailureNotice, HistorySourceNote, TimelineTable, When } from "../parts.js";
-import { CONFIGURATOR_PATH, agentPath } from "../paths.js";
-import { runOverlay } from "../views.js";
+import { CONFIGURATOR_PATH, agentPath, runPath } from "../paths.js";
+import { runOverlay, workerOfTool } from "../views.js";
 
 /** An agent run as the Console reads it: the run (with its output when completed) and its whole history. */
 type AgentRunState = { readonly run: FoundryAgentRun; readonly history: FoundryHistory<FoundryAgentRunSummary> };
 
 /**
- * An agent run in the Console (LLD 6 and 9.4), drawn from its checkpoints: the phase graph with each phase's status, the
- * selected phase's loop, the run's counters and its timeline. While the run is not terminal it is re-read with backoff.
+ * An agent run in the Console (LLD 6, 9.4 and 12.6), drawn from its checkpoints: the phase graph with each phase's status, the
+ * selected phase's loop, a supervisor's wait on its worker and the workers it started, the run's counters and its timeline.
+ * While the run is not terminal it is re-read with backoff.
  */
 export function AgentRunScreen() {
   const { runId = "" } = useParams();
@@ -38,7 +47,9 @@ export function AgentRunScreen() {
           <button type="button" onClick={watched.retry}>Retry</button>
         </>}
         <HistorySourceNote history={watched.value.history} />
+        <WorkerWaits run={watched.value.run} />
         <AgentRunPictures state={watched.value} />
+        <WorkersPanel history={watched.value.history} />
         <CountersTable counters={watched.value.history.counters} />
         <TimelineTable history={watched.value.history} />
         {watched.value.run.output && (
@@ -81,4 +92,61 @@ function AgentRunPictures({ state }: { readonly state: AgentRunState }) {
     {view.value.phases.length > 1 && <PhaseGraphPanel view={view.value} overlay={overlay} onSelect={setChosen} {...(selected ? { selected } : {})} />}
     {selected !== undefined && loop && <LoopPanel phaseId={selected} loop={loop} {...(mark ? { phaseMark: mark } : {})} />}
   </>;
+}
+
+/** How a supervisor's wait on its worker ends (LLD 12.1); the decision is the waits screen's, which wave 2 builds. */
+export const WORKER_WAIT_ENDS = "Foundry continues the supervisor with continue-worker once that run finishes; this Console does not offer wait decisions yet.";
+
+/**
+ * The Worker wait panel (LLD 12.6): each phase of the run that waits on its worker (`toolWait.waitKind: WORKER`), with the
+ * worker its agent tool names and the worker run linked, and how the wait ends. No decision is offered here.
+ */
+function WorkerWaits({ run }: { readonly run: FoundryAgentRun }) {
+  const waits = run.phases.flatMap(phase => phase.toolWait && isWorkerWait(phase.toolWait) ? [{ phaseId: phase.phaseId, wait: phase.toolWait }] : []);
+  if (waits.length === 0) return null;
+  return (
+    <section className="foundry-panel" aria-label="Worker wait">
+      <h2>Waiting on a worker</h2>
+      {waits.map(({ phaseId, wait }) => (
+        <p key={`${phaseId}:${wait.toolCallId}`} className="foundry-status" role="status">
+          Phase {phaseId} waits on its worker <Link to={agentPath(workerOfTool(wait.toolName))}>{workerOfTool(wait.toolName)}</Link>,
+          run <Link to={runPath("agent", wait.childRunId)}>{wait.childRunId}</Link>.
+        </p>
+      ))}
+      <p className="foundry-note" role="note">{WORKER_WAIT_ENDS}</p>
+    </section>
+  );
+}
+
+/** The delegations of a run (LLD 12.6): its agent-tool calls whose worker started, in timeline order. */
+export function delegationsOf(history: FoundryHistory<unknown>): (FoundryCallEntry & { readonly delegation: FoundryDelegation })[] {
+  return history.timeline.flatMap(entry => entry.type === "CALL" && entry.delegation ? [{ ...entry, delegation: entry.delegation }] : []);
+}
+
+/**
+ * The Workers panel (LLD 12.6): one row per worker the run's agent tools started (the history's `CALL` entries with
+ * `delegation`): the worker agent and its run, each linked, the call's status and failure code, and when it was dispatched.
+ * Shown only when the run delegated.
+ */
+function WorkersPanel({ history }: { readonly history: FoundryHistory<FoundryAgentRunSummary> }) {
+  const delegations = delegationsOf(history);
+  if (delegations.length === 0) return null;
+  return (
+    <section className="foundry-panel" aria-label="Workers">
+      <h2>Workers</h2>
+      <table className="foundry-table">
+        <thead><tr><th scope="col">Worker</th><th scope="col">Worker run</th><th scope="col">Call status</th><th scope="col">When</th></tr></thead>
+        <tbody>
+          {delegations.map(call => (
+            <tr key={call.callId}>
+              <th scope="row"><Link to={agentPath(call.delegation.workerRef)}>{call.delegation.workerRef}</Link></th>
+              <td><Link to={runPath("agent", call.delegation.childRunId)}>{call.delegation.childRunId}</Link></td>
+              <td>{call.status}{call.failureCode ? ` (${call.failureCode})` : ""}</td>
+              <td><When at={call.at} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
 }

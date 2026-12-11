@@ -1,15 +1,21 @@
 /**
- * Flow layouts (LLD-foundry-configurator-and-console, 9.3): positioned pictures of an agent phase's fixed loop, a phase
+ * Flow layouts (LLD-foundry-configurator-and-console, 9.3, 11.5 and 12.5): positioned pictures of an agent phase's fixed loop, a phase
  * graph and a composition pattern, as pure data with stable positions. They know no service: callers pass generic nodes
  * and edges, and the renderer (`FlowPicture`) draws whatever they position. A shape or pattern this code does not know
  * is answered as such, never guessed.
  */
 
-/** What a node stands for; the renderer styles by it. Gates and the response node are drawing elements, not data. */
-export type FlowNodeKind = "STAGE" | "PHASE" | "TASK" | "GATE" | "RESPONSE";
+/**
+ * What a node stands for; the renderer styles by it. Gates and the response node are drawing elements, not data. A `WORKER`
+ * is an agent a supervisor task delegates to through an agent tool (LLD 12.5).
+ */
+export type FlowNodeKind = "STAGE" | "PHASE" | "TASK" | "WORKER" | "GATE" | "RESPONSE";
 
-/** What an edge stands for: forward flow, a bounded back edge, a dependency, or the lead into the output gate. */
-export type FlowEdgeKind = "FORWARD" | "BACK" | "FLOW" | "CONDITIONAL" | "DEPENDENCY" | "TO_GATE";
+/**
+ * What an edge stands for: forward flow, a bounded back edge, a dependency, the lead into the output gate, or a supervisor's
+ * delegation to a worker (whose result returns through the same agent-tool call).
+ */
+export type FlowEdgeKind = "FORWARD" | "BACK" | "FLOW" | "CONDITIONAL" | "DEPENDENCY" | "TO_GATE" | "DELEGATION";
 
 /** A node before layout: its id, the label drawn in it, and an optional line of visible detail. */
 export type FlowNode = {
@@ -159,15 +165,17 @@ export function layeredLayout(nodes: readonly FlowNode[], edges: readonly FlowEd
 /**
  * Pattern layout (Strategy per composition pattern). `GRAPH` is the layered layout of the tasks; `SINGLE` is its one
  * task; `ROUTER` (LLD 11.5) is its classifier on the first row and its branches on the second, once its shape is checked
- * ({@link routerShapeProblem}). All end at the output gate (kind `GATE`) and the response node (kind `RESPONSE`): every
- * task without an outgoing edge leads into the gate. The drawing's own nodes and edges take ids the graph does not use
- * ({@link freshId}), so every task id the server accepts is drawn; callers find them by kind. `SUPERVISOR` and `HANDOFF`
- * answer {@link UnsupportedPattern} until the waves that draw them.
+ * ({@link routerShapeProblem}); `SUPERVISOR` (LLD 12.5) is {@link supervisorLayout}. All end at the output gate (kind
+ * `GATE`) and the response node (kind `RESPONSE`): every task without an outgoing edge leads into the gate. The drawing's
+ * own nodes and edges take ids the graph does not use ({@link freshId}), so every task id the server accepts is drawn;
+ * callers find them by kind. `HANDOFF` answers {@link UnsupportedPattern} until the wave that draws it.
  *
  * @param pattern the view's `pattern`
- * @param graph   the tasks (kind `TASK`) and their edges, in definition order
+ * @param graph   the tasks (kind `TASK`) and their edges, in definition order; for `SUPERVISOR` also its workers (kind
+ *                `WORKER`) and the delegation edges into them
  */
 export function patternLayout(pattern: string, graph: { readonly nodes: readonly FlowNode[]; readonly edges: readonly FlowEdge[] }): GraphLayoutResult {
+  if (pattern === "SUPERVISOR") return supervisorLayout(graph);
   if (pattern !== "GRAPH" && pattern !== "SINGLE" && pattern !== "ROUTER") return { kind: "UNSUPPORTED_PATTERN", pattern };
   if (pattern === "SINGLE" && (graph.nodes.length !== 1 || graph.edges.length !== 0)) {
     return { kind: "INVALID_GRAPH", reason: "a SINGLE composition has exactly one task and no edges" };
@@ -212,6 +220,64 @@ export function routerShapeProblem(graph: { readonly nodes: readonly FlowNode[];
     if (from[0] !== classifier) return `branch ${node.id} is reached from ${from[0]}; a router branch is reached from the classifier ${classifier}`;
   }
   return null;
+}
+
+/**
+ * Shape check of a `SUPERVISOR` (LLD 12.5): exactly one `TASK` node (the supervisor), any number of `WORKER` nodes, and only
+ * `DELEGATION` edges, each from the supervisor into a worker, exactly one into each worker. Answers why the graph is not a
+ * supervisor, or null when it is.
+ */
+export function supervisorShapeProblem(graph: { readonly nodes: readonly FlowNode[]; readonly edges: readonly FlowEdge[] }): string | null {
+  if (new Set(graph.nodes.map(node => node.id)).size !== graph.nodes.length) return "node ids are not unique";
+  const tasks = graph.nodes.filter(node => node.kind === "TASK");
+  if (tasks.length !== 1) return `a supervisor composition has exactly one task; found ${tasks.length}`;
+  const other = graph.nodes.find(node => node.kind !== "TASK" && node.kind !== "WORKER");
+  if (other) return `node ${other.id} is neither the supervisor task nor a worker`;
+  const supervisor = tasks[0]!.id;
+  const kinds = new Map(graph.nodes.map(node => [node.id, node.kind]));
+  const delegations = new Map<string, number>();
+  for (const edge of graph.edges) {
+    if (!kinds.has(edge.from) || !kinds.has(edge.to)) return `edge ${edge.id} names a node that does not exist`;
+    if (edge.kind !== "DELEGATION") return `edge ${edge.id} is a ${edge.kind} edge; a supervisor composition has only delegations`;
+    if (edge.from !== supervisor) return `edge ${edge.id} delegates from ${edge.from}; only the supervisor ${supervisor} delegates`;
+    if (kinds.get(edge.to) !== "WORKER") return `edge ${edge.id} delegates to ${edge.to}, which is not a worker`;
+    delegations.set(edge.to, (delegations.get(edge.to) ?? 0) + 1);
+  }
+  for (const worker of graph.nodes.filter(node => node.kind === "WORKER")) {
+    const count = delegations.get(worker.id) ?? 0;
+    if (count !== 1) return `worker ${worker.id} has ${count} delegations into it; a worker has exactly one, from the supervisor`;
+  }
+  return null;
+}
+
+/**
+ * Supervisor layout (LLD 12.5), once {@link supervisorShapeProblem} accepts the graph: the supervisor on the first row in
+ * the first column; its workers on the second row from the second column, in the given order; the output gate in the first
+ * column on the row after the workers (the second row without workers), and the response node below it. The supervisor
+ * leads into the gate; no edge leaves a worker, whose result returns through its delegation.
+ */
+function supervisorLayout(graph: { readonly nodes: readonly FlowNode[]; readonly edges: readonly FlowEdge[] }): PositionedFlow | InvalidGraph {
+  const problem = supervisorShapeProblem(graph);
+  if (problem !== null) return { kind: "INVALID_GRAPH", reason: problem };
+  const supervisor = graph.nodes.find(node => node.kind === "TASK")!;
+  const workers = graph.nodes.filter(node => node.kind === "WORKER");
+  const nodeIds = new Set(graph.nodes.map(node => node.id));
+  const edgeIds = new Set(graph.edges.map(edge => edge.id));
+  const gateId = freshId("output-gate", nodeIds);
+  const responseId = freshId("response", nodeIds);
+  const rowHeight = FLOW_NODE_HEIGHT + ROW_GAP;
+  const gateRow = workers.length > 0 ? 2 : 1;
+  const nodes: PositionedFlowNode[] = [
+    box(supervisor, 0, 0),
+    ...workers.map((worker, index) => box(worker, (index + 1) * COLUMN_GAP, rowHeight)),
+    box({ id: gateId, label: "Output gate", kind: "GATE" }, 0, gateRow * rowHeight),
+    box({ id: responseId, label: "Response", kind: "RESPONSE" }, 0, (gateRow + 1) * rowHeight)
+  ];
+  const ending: FlowEdge[] = [
+    { id: freshId(`to-gate:${supervisor.id}`, edgeIds), from: supervisor.id, to: gateId, kind: "TO_GATE" },
+    { id: freshId("gate-to-response", edgeIds), from: gateId, to: responseId, kind: "FORWARD" }
+  ];
+  return picture(nodes, [...graph.edges, ...ending]);
 }
 
 /**
