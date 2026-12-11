@@ -39,6 +39,9 @@ export function newCompositionPath(pattern: string): string {
   return `/configurator/compositions/new?pattern=${encodeURIComponent(pattern)}`;
 }
 
+/** The Console's waits screen (LLD 13.4). */
+export const WAITS_PATH = "/console/waits";
+
 /** The editor of a draft derived from a composition version (LLD 11.1). */
 export function editCompositionPath(ref: string): string {
   return `${compositionPath(ref)}/edit`;

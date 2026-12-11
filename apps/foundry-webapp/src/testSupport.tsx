@@ -1,8 +1,9 @@
 /**
  * Test support for the webapp's tests (LLD-foundry-configurator-and-console 9.5 and 10.7): a fetch that replays the answers
  * recorded from a real Foundry (Phase 10 slice 1, `packages/foundry-client/fixtures/foundry-slice1-recorded.json`; slice 3,
- * `foundry-slice3-recorded.json`; and slice 4, `foundry-slice4-recorded.json`, whose names are looked up as `slice3:<name>` and
- * `slice4:<name>` because they repeat slice 1's), a renderer that mounts the routes as the host does, with a MemoryRouter in
+ * `foundry-slice3-recorded.json`; slice 4, `foundry-slice4-recorded.json`; and slice 2 with the EVENTS history's run,
+ * `foundry-slice2-recorded.json` (LLD 13.6), whose names are looked up as `slice3:<name>`, `slice4:<name>` and `slice2:<name>`
+ * because they repeat slice 1's), a renderer that mounts the routes as the host does, with a MemoryRouter in
  * place of the BrowserRouter, and the finders the editor tests share. Not part of the webapp's exports; only tests import it.
  */
 import assert from "node:assert/strict";
@@ -38,18 +39,39 @@ const SLICE3 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client
 const SLICE4 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client/fixtures/foundry-slice4-recorded.json", import.meta.url), "utf8")) as
   Readonly<Record<string, Recorded>>;
 
-/** Every recording: slice 1's by name, slice 3's as `slice3:<name>`, slice 4's as `slice4:<name>`. */
+/**
+ * The wave 2 recordings (LLD 13.6): waits and their decisions, and histories from stored events, on secured and open (each
+ * binding a run-event store), and plain (no event store, so CHECKPOINT histories), by `slice2:<name>`.
+ */
+const SLICE2 = JSON.parse(readFileSync(new URL("../../../packages/foundry-client/fixtures/foundry-slice2-recorded.json", import.meta.url), "utf8")) as
+  Readonly<Record<string, Recorded>>;
+
+/** Every recording: slice 1's by name, slice 3's as `slice3:<name>`, slice 4's as `slice4:<name>`, slice 2's as `slice2:<name>`. */
 const ALL_RECORDED: Readonly<Record<string, Recorded>> = {
   ...RECORDED,
   ...Object.fromEntries(Object.entries(SLICE3).map(([name, entry]) => [`slice3:${name}`, entry])),
-  ...Object.fromEntries(Object.entries(SLICE4).map(([name, entry]) => [`slice4:${name}`, entry]))
+  ...Object.fromEntries(Object.entries(SLICE4).map(([name, entry]) => [`slice4:${name}`, entry])),
+  ...Object.fromEntries(Object.entries(SLICE2).map(([name, entry]) => [`slice2:${name}`, entry]))
 };
 
-/** Lookup helper: one recorded answer by name (`slice3:` and `slice4:` for those slices' recordings). */
+/** Lookup helper: one recorded answer by name (`slice3:`, `slice4:` and `slice2:` for those recordings). */
 export function recorded(name: string): Recorded {
   const entry = ALL_RECORDED[name];
   assert.ok(entry, `recorded fixture ${name}`);
   return entry;
+}
+
+/**
+ * Whether a recording holds an answer by this name: a step one deployment could not record (open's tool continuations
+ * before Foundry's slice 5, LLD 13.6) is checked wherever it was recorded, and on every deployment once it is.
+ */
+export function hasRecorded(name: string): boolean {
+  return ALL_RECORDED[name] !== undefined;
+}
+
+/** Every recorded name that starts with a prefix, in recording order: a test checks each recorded case, not a chosen few. */
+export function recordedNames(prefix: string): string[] {
+  return Object.keys(ALL_RECORDED).filter(name => name.startsWith(prefix));
 }
 
 /** A recorded body, deep-copied so a test can derive a variant (a running run, another shape version) without sharing it. */
@@ -75,11 +97,12 @@ export type ReplayAnswer = ReplayedAnswer | ((callIndex: number) => ReplayedAnsw
 export type Replay = { readonly fetch: FetchLike; readonly sent: { readonly url: string; readonly init: Parameters<FetchLike>[1] }[] };
 
 /**
- * A recorded deployment: slice 1's two, slice 3's three (with the agent store on both identity paths, and without it), and
- * slice 4's three (with both stores on both identity paths, and without the composition store).
+ * A recorded deployment: slice 1's two, slice 3's three (with the agent store on both identity paths, and without it),
+ * slice 4's three (with both stores on both identity paths, and without the composition store), and slice 2's three (with
+ * the run-event store on both identity paths, and plain without it).
  */
 export type RecordedDeployment = "secured" | "open" | "slice3:secured" | "slice3:open" | "slice3:readonly"
-  | "slice4:secured" | "slice4:open" | "slice4:readonly";
+  | "slice4:secured" | "slice4:open" | "slice4:readonly" | "slice2:secured" | "slice2:open" | "slice2:plain";
 
 /**
  * Test double (Replay): a fetch that answers each request with the successful (2xx) answer recorded for the same method and

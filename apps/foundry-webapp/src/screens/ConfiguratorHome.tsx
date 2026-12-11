@@ -6,6 +6,7 @@ import {
   servesCompositionAuthoring,
   servesCompositionListing,
   servesCompositionViews,
+  servesWaits,
   type FoundryCompositionSummary,
   type FoundryProfile
 } from "@unfurl/foundry-client";
@@ -13,13 +14,15 @@ import { OFFERED_PATTERNS } from "../compositionDraft.js";
 import { useFoundrySession } from "../FoundryContext.js";
 import { useLoad, type Loaded } from "../hooks.js";
 import { FailureNotice } from "../parts.js";
-import { NEW_AGENT_PATH, agentPath, compositionPath, newCompositionPath, runPath } from "../paths.js";
+import { NEW_AGENT_PATH, WAITS_PATH, agentPath, compositionPath, newCompositionPath, runPath } from "../paths.js";
 import { READ_ONLY_REASON } from "./AgentEditorScreen.js";
 import { COMPOSITION_READ_ONLY_REASON } from "./CompositionEditorScreen.js";
 
 /**
- * The Configurator's first screen (LLD 9.1 and 11.1): the tenant's agents and compositions as Foundry lists them, the new
- * agent and new composition links where authoring is served, and opening a run by id. Nothing is listed from any other source.
+ * The Configurator's first screen (LLD 9.1, 11.1 and 13.1): the tenant's agents and compositions as Foundry lists them, the new
+ * agent and new composition links where authoring is served, the Console's waits where Foundry serves wait discovery (and
+ * when its profile cannot be read, so the waits route's own answer decides), and opening a run by id. Nothing is listed from
+ * any other source.
  */
 export function ConfiguratorHome() {
   const { client, tenantId } = useFoundrySession();
@@ -27,7 +30,12 @@ export function ConfiguratorHome() {
   const profile = useLoad(`profile:${tenantId}`, () => client.profile());
   return (
     <div className="foundry-page">
-      <header className="foundry-header"><h1>Configurator</h1><p>Agents and orchestrations of tenant {tenantId}.</p></header>
+      <header className="foundry-header">
+        <h1>Configurator</h1><p>Agents and orchestrations of tenant {tenantId}.</p>
+        {(profile.state === "failed" || (profile.state === "loaded" && servesWaits(profile.value))) && (
+          <p className="foundry-actions"><Link to={WAITS_PATH}>Open waits</Link></p>
+        )}
+      </header>
       <section className="foundry-panel" aria-label="Agents">
         <h2>Agents</h2>
         {profile.state === "loaded" && (servesAgentAuthoring(profile.value)

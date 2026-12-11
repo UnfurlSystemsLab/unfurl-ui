@@ -2,7 +2,8 @@
 
 Status: **proposed design, for review**, except section 1.1 (`http-transport`, wave 0, implemented 2026-12-08) and
 section 9 (wave 1, the read-only Configurator and Console, implemented 2026-12-09), section 10 (wave 3, agent
-editing, implemented 2026-12-09) and section 11 (wave 4, composition editing, implemented 2026-12-10). The model, the management routes and the decisions are in unfurl-foundry
+editing, implemented 2026-12-09), section 11 (wave 4, composition editing, implemented 2026-12-10) and section 13
+(wave 2, durable views, implemented 2026-12-11). The model, the management routes and the decisions are in unfurl-foundry
 [HLD-agent-configurator-and-console](../../unfurl-foundry/docs/HLD-agent-configurator-and-console.md) (called "the
 HLD" below); this document is how the webapp is built on them.
 
@@ -117,10 +118,10 @@ error. It re-exports `FetchLike` and `FetchResponseLike`, so its callers' import
   answered with `source: CHECKPOINT` is drawn from the projection with a visible note that per-event detail is not kept
   in this assembly. `completeness` is always shown: `COMPLETE` quietly, `OPEN` as "run still in progress", and
   `INCOMPLETE` as a banner listing each affected epoch with its counted and stored numbers and the reason;
-  `410 HISTORY_EXPIRED` is shown as such. Each event moves the
-  overlay: `PHASE_STARTED` opens the phase, `MODEL_INVOKED` lights reasoning, `TOOL_CALLED` the tool stages and the
-  tool-round counter, `OUTPUT_CORRECTION_REQUESTED` the correction counter, `GUARDRAIL_TRIPPED` the budget stop,
-  `AGENT_WAITING` the waiting marker with its approval or escalation.
+  `410 HISTORY_EXPIRED` is shown as such. Stored events are Foundry's stream projection (`RuntimeStreamEventType`), an
+  allow-list: `PHASE_CHANGED` moves a phase, `TOOL_CHANGED` the tool stages (a call running, or waiting for approval),
+  `WAITING` the waiting marker and `COST_CHANGED` the token totals. Model, validation, correction and guardrail events
+  are not projected, so the Console marks no stage from them (13.5).
 - **Composition runs.** The checkpoint from `POST /compositions/query`, refreshed with backoff while not terminal
   (there is no composition stream today), and the history route afterwards. A task opens its agent's run; a
   delegation event opens the worker's run; handoffs advance the handoff counter.
@@ -168,7 +169,7 @@ In waves, each gated on its Foundry slice, as
 |---|---|
 | 0 transport extraction | implemented 2026-12-08 (section 1.1) |
 | 1 read-only Configurator and Console | implemented 2026-12-09 (section 9) |
-| 2 durable views | not started |
+| 2 durable views | implemented 2026-12-11 (section 13) |
 | 3 agent editing | implemented 2026-12-09 (section 10) |
 | 4 composition editing | implemented 2026-12-10 (section 11) |
 | 5 to 7 | not started |
@@ -739,3 +740,286 @@ panel is guessed: a status the history does not answer is shown as pending.
   request bodies sent and the deployment root redacted. The router runs recorded are the matching branch chosen
   (`history.routed`), `NO_ROUTE_MATCHED` (`history.unroutable`) and the fallback (`history.fallback`); the Console
   pages history at 200, as the recordings do.
+
+## 13. Wave 2: durable views
+
+Built on Foundry Phase 10 slice 2 (Foundry
+[LLD-agent-configurator-and-console 8, 9 and 10](../../unfurl-foundry/docs/LLD-agent-configurator-and-console.md)). The
+Console lists the tenant's open waits and resolves them, one decision at a time, through the route Foundry names for each.
+Run histories read from stored events show the events and their completeness. Nothing about a wait or a gap is decided
+in the browser: Foundry answers which decisions a wait takes now, on which route, with which permission, and how
+complete a history is. Wave 5 gives this wave two more pieces that need Foundry's slice 5 (LLD 12): drill-down from
+event histories, and the worker continuation in the waits screen. They are added with that slice.
+
+### 13.1 What wave 2 serves
+
+| Route (under the webapp's base path) | Screen | Foundry routes (permission) |
+|---|---|---|
+| `/console/waits` | every open wait of the tenant, filtered by kind, with the decisions it takes now | `GET /management/waits` (`foundry.wait.read`); each item's resolution route (13.4); `GET /management/approvals` (`foundry.approval.read`) for a tool's arguments |
+| `/console/runs/agents/:runId` | adds the stored events, their completeness and the active tool step | unchanged: the run route and the history route |
+| `/console/runs/compositions/:runId` | adds the stored events and their completeness | unchanged: the history route |
+
+- **Where the waits screen is offered.** Foundry serves `GET /management/waits` with its management API, so every
+  Foundry from slice 2 lists it in its profile's `routes` (`servesWaits`). The Configurator's home links "Open waits"
+  exactly then. If the profile cannot be read, the link is still shown and the waits route's own answer decides.
+- **Both paths of the run-event store** (an optional component, CLAUDE.md rule 6). With `run-event-store` in the
+  contract the history routes answer `source: EVENTS` and the Console shows the events and their completeness (13.5).
+  Without it they answer `source: CHECKPOINT` and the Console is exactly wave 1's, with its note. The Console never
+  chooses: it shows whichever source Foundry answers.
+
+### 13.2 `foundry-client` additions
+
+- **Histories by source.** `FoundryHistory<Run>` becomes the union of the two answers:
+  - `FoundryCheckpointHistory<Run>`: wave 1's `{source: "CHECKPOINT", completeness: null, details: [], run, counters,
+    timeline, nextCursor}`;
+  - `FoundryEventHistory<Run>`: `{source: "EVENTS", completeness, details, run, events, nextCursor}`.
+    - `completeness` is `OPEN`, `COMPLETE` or `INCOMPLETE`.
+    - `details` are `FoundryCompletenessDetail {epoch, counted, stored, reason}`. `epoch` is `null` for a reason about
+      the whole run, `counted` is `null` when unknown, and `reason` is `TRUNCATED`, `APPEND_FAILED`, `RECOVERY`,
+      `NOT_COUNTED`, `CHECKPOINT_HISTORY_UNAVAILABLE` or `null`.
+    - `run` is the same content-free summary the checkpoint source answers (Foundry LLD 8). It is `null` when Foundry
+      could not read the run's checkpoints.
+    - `events` are `FoundryStoredEvent {id, epoch, index, type, occurredAt, data}`.
+  - `isEventHistory(history)` narrows the union.
+- **Stored event vocabulary.** It is Foundry's stream vocabulary (`RuntimeStreamEventType`), so `type` is one of
+  `RUN_STARTED`, `PHASE_CHANGED`, `TOOL_CHANGED`, `TASK_CHANGED`, `RUN_CHANGED`, `WAITING`, `COST_CHANGED` and
+  `TERMINAL`. `data` is Foundry's allow-list:
+  - `agentId` (an agent run's `RUN_STARTED`), `phaseId`, `toolName`, `taskId`, `status`, `errorCode` and `transition`;
+  - `promptTokens` and `completionTokens`.
+
+  A type this client does not know is kept and shown with its name, never dropped.
+- **Waits.**
+  - `waits({limit, kind?, cursor?})` reads one page of `GET /management/waits`. `limit` is 1 to 200, and `kind` is a
+    list of wait kinds.
+  - The page is `FoundryWaitPage {items, nextCursor}`.
+  - An item is `FoundryWait {waitId, runKind, runId, waitRef, kind, openedAt, summary, resolution: {route, permission,
+    decisions}}`. `summary` is the identifiers Foundry gives (Foundry LLD 9.2), read as a string map.
+- **Approvals.** `approvals({status?, limit})` reads `GET /management/approvals`. It answers `FoundryApproval
+  {approvalId, callId, toolName, arguments, status, requestedAt, decidedAt}`, oldest first, at most 500. Foundry gives it
+  no cursor.
+- **Resolution calls,** one per route Foundry names. Each body is exactly the route's request record:
+
+  | Call | Route | Body |
+  |---|---|---|
+  | `resolveApproval(approvalId, decision)` | `POST /management/approvals/resolve` | `{approvalId, decision}`, `APPROVE` or `DENY` |
+  | `continueAgentTool(call)` | `POST /management/agents/continue-tool` | `{runId, phaseId, toolCallId, approvalId}` |
+  | `cancelAgent(runId)` | `POST /management/agents/cancel` | `{runId}` |
+  | `recoverAgent(runId)` | `POST /management/agents/recover` | `{runId}` |
+  | `resumeAgent(runId, signal)` | `POST /management/agents/resume` | `{runId, signal}` |
+  | `approveHarness(runId, waitRef)` | `POST /management/harness/approve` | `{runId, waitRef}`; answers `{runId, waitRef, approvalToken}` |
+  | `resumeHarness(runId, signal)` | `POST /management/harness/resume` | `{runId, signal}` |
+  | `continueHarnessTool(call)` | `POST /management/harness/continue-tool` | `{harnessRunId, runId, phaseId, toolCallId, approvalId}` |
+  | `cancelHarness(runId)` | `POST /management/harness/cancel` | `{runId}` |
+  | `resolveCompositionWait(runId, waitRef, decision)` | `POST /compositions/resume` | `{runId, waitRef, decision}` |
+  | `signalComposition(runId, signal)` | `POST /compositions/resume` | `{runId, signal}`, the untyped form for `SIGNAL` |
+
+  `POST /compositions/resume` is a runtime route, as `start` is. Without identity, the body names the caller in
+  `context: {tenantId, userId}`; with identity, no context is sent (11.2).
+
+  Agent and harness answers are the run as Foundry returns it, read only for `runId` and `status`. A composition's
+  answer is its checkpoint, read for the same fields as a start (`FoundryCompositionRunStart`).
+- **`servesWaits(profile)`** is true when the profile's `routes` include `GET /management/waits`.
+- `FOUNDRY_OPERATIONS` gains every call above with its permission, each checked against the recorded `/openapi.json`.
+- **Permissions underneath a route.** An operation may also list `underneath`: permissions Foundry checks below the
+  route's own, which the OpenAPI does not carry. Foundry's management LLD (authorization) names one: every executable
+  tool continuation also needs `foundry.agent.resume`, through `AgentContinuationAuthorizer`. So
+  `continueHarnessTool` lists `underneath: ["foundry.agent.resume"]`, beside its route permission
+  `foundry.harness.resume`. (`continueAgentTool`'s own permission is already `foundry.agent.resume`.)
+  - `FoundryApiError` carries them as `underneath`, and a `403` names them after the route's permission: "Not
+    permitted: this needs the foundry.harness.resume permission, and foundry.agent.resume, which Foundry also checks".
+  - `permissionsUnderneath(route)` gives them for a route path, so a screen can name them before anything is sent.
+
+### 13.3 Reading a history
+
+- `readWholeHistory` reads every page of either source, 200 at a time.
+  - For `CHECKPOINT` it joins the timelines.
+  - For `EVENTS` it joins the events.
+  - The answer carries the last page's `run`, `completeness` and `details`, the newest the Console has.
+  - A repeated cursor, or more than 500 pages, is an error, never a silently shortened history (as in wave 1).
+  - A page of the other source than the first is an error: the assembly changed while the Console read the history.
+- **`410 HISTORY_EXPIRED`.** For an agent the run route still answers. The run screen shows the run and its phases with
+  "This run's events were removed by retention (HISTORY_EXPIRED); the run itself is still shown." A composition has no
+  other content-free route, so its screen shows that sentence alone.
+- **Refresh** is wave 1's. While the run is not terminal, the run and its history are read again with backoff, and an
+  `OPEN` history becomes `COMPLETE` or `INCOMPLETE` once the run ends. There is no live stream in this wave: the
+  history route, refreshed, is the Console's only reader of events.
+
+### 13.4 The waits screen
+
+- **The list.** Pages of 50 from `GET /management/waits`, with "Load more" while `nextCursor` is set. Each item shows:
+  - its kind;
+  - its run: the run id links the agent or composition run in the Console, and a harness run's id is shown as text
+    (the Console has no harness screen);
+  - when it opened;
+  - its summary's identifiers by name (tool, phase, task, approval, child run, error code);
+  - the permission its resolution needs, and any permission Foundry checks underneath that route
+    (`permissionsUnderneath`, 13.2);
+  - one button per decision Foundry lists, and nothing else.
+- **The filter.** One checkbox per wait kind of Foundry LLD 9.2. A change reads the list again with `kind`, and nothing
+  is filtered in the browser.
+- **Decisions are carried out by route** (Strategy: `WAIT_RESOLUTIONS`, keyed by `resolution.route`). Each strategy
+  builds the route's body from the item's `runId`, `waitRef` and `summary`.
+  - A route this Console has no strategy for shows "This Console cannot resolve waits at <route> yet." and offers no
+    button. Nothing is guessed.
+  - Wave 5 adds the worker-continuation routes to the table.
+- **What each decision does:**
+  - `APPROVE` and `DENY` on an agent's or a harness child's tool record the person's decision at
+    `approvals/resolve`. They never run the tool. The list is then read again, and the wait comes back with its next
+    decision: `CONTINUE`, which runs the approved tool once, or `CANCEL` after a denial.
+  - `CONTINUE`, `CANCEL` and `RECOVER` call their route with the run and the summary's identifiers.
+  - `RESUME` on an agent wait (`CLARIFICATION`, `ESCALATION`) sends the signal the person writes as a JSON object (empty
+    when they write nothing). Foundry decides what the signal means.
+  - **Harness waits.** A harness `RESUME` must name the wait it answers. The Console adds `signalId` (a new random id
+    per attempt), `waitRef` and `kind` to the person's JSON. A JSON that sets any of those, or `approvalToken`, is
+    refused before sending.
+  - **A harness's own `APPROVAL`** offers "Approve and resume". It approves at `harness/approve`, and Foundry answers
+    a one-time approval token, only in that answer. The Console then resumes at once with `approvalToken` in the
+    signal.
+    - The token is kept in the page's memory only, never stored. If the resume fails, the item offers "Resume with the
+      granted approval" in place of "Approve and resume", whether Foundry lists the wait at `harness/approve` (the list
+      was not read again) or at `harness/resume`. It retries the resume with the kept token and never approves twice.
+    - A harness approval granted elsewhere, or before a reload, offers `RESUME` but has no token in this page. It says:
+      "This approval was granted, and Foundry gives its one-time token only to whoever granted it, so this Console
+      cannot resume it." No button is shown.
+  - **Composition decisions** (`RETRY`, `FAIL`, `RESUME`, `RETAKE`) post `{runId, waitRef, decision}`.
+    - `FAIL` on `TASK_OUTCOME_UNKNOWN` asks for a confirmation that carries the warning first: "An unreachable original
+      execution may still finish; its result will be recorded but not used."
+    - `RESUME` on `TASK_CHILD_WAITING` says that the child run's own wait must be resolved first, and links that run.
+  - **`SIGNAL`** (a run from before activations) has no typed decisions. Its item offers "Resume with signal", the
+    untyped form with the person's JSON.
+- **Answers:**
+  - A success reads the list again. A notice above the list says what was sent and the answered run's new status:
+    "<action> sent for the <kind> wait of run <runId>: <run> is now <status>." It stays until the next decision.
+  - `409 WAIT_ALREADY_RESOLVED`, or `409 CONFLICT` from `approvals/resolve` (no longer pending), reads the list
+    again. Above it the Console says: "Someone else resolved this wait first."
+  - `409 FENCE_UNAVAILABLE` keeps the wait, and the item shows: "Foundry could not write the takeover
+    (FENCE_UNAVAILABLE), so nothing changed and the wait is still open. Try RETAKE again later." Foundry's own reason
+    is shown beneath it.
+  - Every other refusal stays on its item in Foundry's words, as "Foundry refused the decision: …". A `403` names the
+    item's permission.
+  - A decision the Console refuses itself, before anything is sent, stays on its item as "The decision was not sent:
+    …", so it is never mistaken for Foundry's answer. This covers a harness signal that sets a key the Console sets, a
+    wait listed without an identifier its route needs, and a granted harness approval without its token. The strategies
+    throw these refusals as `DecisionNotSentError`.
+  - Any other failure (no answer, a timeout) may have reached Foundry. It stays on its item as "The decision failed:
+    …", and reading the list again shows what Foundry holds.
+- **In flight.** While a decision is in flight, every button of its item is disabled, so one wait is never sent two
+  decisions at once.
+- **Tool arguments.** An approval item offers "Show the tool's arguments". It reads `GET /management/approvals` with
+  `status=PENDING` (or `APPROVED` once granted) and the largest page, 500. It finds the item's `approvalId` there and
+  shows the arguments as JSON. When the id is not on the page:
+  - a full page of 500 says "Foundry lists at most 500 approvals, oldest first, and this one is not among them";
+  - a shorter page says "This approval is no longer <status>."
+
+  A `403` names `foundry.approval.read`. The arguments are fetched only when the person asks, and never kept.
+
+### 13.5 Runs from stored events
+
+- **Completeness** is always shown when the source is `EVENTS`:
+  - `COMPLETE`: "Every event of this run is stored."
+  - `OPEN`: "The run is still in progress: its history is not complete yet."
+  - `INCOMPLETE`: an alert, "Some events of this run are missing or cannot be shown to be stored", above a table.
+    - One row per detail, giving the epoch (or "the whole run"), counted (or "unknown"), stored, and the reason in
+      words:
+      - `TRUNCATED`: Foundry stopped storing this run's events at its per-run limit.
+      - `APPEND_FAILED`: Foundry could not store some events; the run itself was not affected.
+      - `RECOVERY`: the run was continued after a restart or by another process, so this stretch was not counted.
+      - `NOT_COUNTED`: the run began before the event store was in the composition.
+      - `CHECKPOINT_HISTORY_UNAVAILABLE`: Foundry could not read the run's checkpoints, so nothing can be reconciled.
+      - no reason: "the stored events differ from the count".
+    - `OPEN` lists its closed epochs' details the same way, when there are any.
+- **The events table** replaces the checkpoint timeline. Each row gives when, the position (`epoch:index`), the type,
+  and `data` as `name value` pairs in Foundry's order. Phase, task and tool names are shown as text.
+- **Agent runs.** The run route gives the phases' statuses, as in wave 1, so the phase graph and its overlay are
+  unchanged. The events add what checkpoints cannot give, derived by `eventActivity(events)`, a pure function:
+  - **The active tool step of each phase:** the phase's last `TOOL_CHANGED` that has no later `COMPLETED` or `FAILED`
+    for the same tool.
+    - `CALLED` marks the loop's `tool-execution` stage "running <tool>".
+    - `APPROVAL_REQUIRED` marks `tool-policy` "waits for approval of <tool>".
+    - Nothing else is marked: no projected event names the other stages (model and validation events are not stored).
+  - **Per-phase counts:** tool calls, tool failures and token totals from `COST_CHANGED`. They are shown beside the
+    loop as "tool calls" and never as tool rounds: a round can hold several calls.
+- **Composition runs.** Task statuses come from the history's `run`, as in wave 1. The events table and completeness
+  are added. A history whose `run` is `null` (`CHECKPOINT_HISTORY_UNAVAILABLE`) shows the events and the alert without
+  the canvas, saying: "The run's checkpoints could not be read, so its composition cannot be drawn."
+- **The CHECKPOINT source** is unchanged from wave 1, with its note.
+
+### 13.6 Tests (wave 2)
+
+- **Client:**
+  - each new call's method, path, body and decoded answer, against fixtures recorded from Foundry built from slice 2;
+  - the composition resume's `context` only without identity;
+  - `FoundryEventHistory` decoded with every completeness state recorded;
+  - the new `FOUNDRY_OPERATIONS` entries found in the recorded `/openapi.json`;
+  - `servesWaits`.
+- **History:** `readWholeHistory` joins event pages and keeps the last page's `run`, `completeness` and `details`. It
+  refuses a change of source between pages.
+- **Event activity:** `eventActivity` marks `tool-execution` for an open call and `tool-policy` for an approval wait.
+  It counts calls and failures per phase and marks nothing once each call has ended.
+- **Waits screen**, replaying the recordings in both identity paths:
+  - every kind recorded offers exactly the decisions Foundry listed, each sent to its route with its body;
+  - `APPROVE` then reads the list again and offers `CONTINUE`;
+  - `RETAKE` refused with `FENCE_UNAVAILABLE` keeps the wait and shows the reason;
+  - `FAIL` on an unknown outcome shows the warning before anything is sent;
+  - a stale wait answers `409 WAIT_ALREADY_RESOLVED` and the list is read again;
+  - a route without a strategy shows its sentence and no button;
+  - a harness `RESUME` refuses a signal that sets `waitRef`, and "Approve and resume" sends the token it was given;
+  - the filter sends `kind`, and "Load more" sends the cursor.
+- **Run screens:**
+  - an agent run and a composition run from `EVENTS` histories, each with `COMPLETE`, `OPEN` and `INCOMPLETE`
+    (`RECOVERY`) recorded;
+  - `CHECKPOINT_HISTORY_UNAVAILABLE` and `HISTORY_EXPIRED`;
+  - the active tool step of a run waiting for approval;
+  - a `CHECKPOINT` history still shows wave 1's note.
+- **Real Foundry.**
+  - **The recordings** come from real Foundry servers built from one build holding slice 2, the `EVENTS` history `run`
+    (Foundry LLD 8) and slice 5's trusted network (without identity no permission is checked, tool continuations
+    included). Secured and open each bind a `file-run-event-store`; a third Foundry binds neither the event store nor a
+    definition store, for the `CHECKPOINT` source. The model provider is the recordings' stub, which also serves the
+    approval tool. The scenarios:
+    - an agent run waiting for approval, approved and continued, and another one denied and cancelled;
+    - a composition task with `failurePolicy: ESCALATE` whose agent fails, answered `RETRY`, then a decision the wait
+      does not offer (`400 WAIT_DECISION_INVALID`), then `FAIL`;
+    - a composition task whose agent waits for approval (`TASK_CHILD_WAITING`; the task grants the tool through its
+      `toolScope` and `permissionScope`): the child's approval is resolved and continued, then the composition is
+      answered `RESUME`;
+    - a composition dispatch interrupted by stopping the server while its agent waits on the model. Before the restart
+      the child's fence file is made read-only, a real failure of the fence store, so:
+      - recovery cannot write the takeover and the task waits on `TASK_OUTCOME_UNKNOWN`;
+      - `RETAKE` is refused with `409 FENCE_UNAVAILABLE` and the wait stays;
+      - with the file writable again, `RETAKE` takes the activation over, but the child it adopts was interrupted, so
+        the outcome is unknown again (secured), and `FAIL` ends the task;
+    - a stale decision (`409 WAIT_ALREADY_RESOLVED`, and `409 CONFLICT` from `approvals/resolve`);
+    - harness runs of the profile's default harness, which runs an agent with the approval tool and three harness
+      turns, all five waiting at once and listed together, then each resolved with the body the Console sends:
+      - its child's tool approved (`approvals/resolve`) and continued (`harness/continue-tool`);
+      - another child's tool denied, then the harness cancelled (`harness/cancel`);
+      - its own approval granted (`harness/approve`, whose answer alone carries the token) and resumed with that
+        token (`harness/resume`);
+      - a clarification and an escalation, each resumed with the person's JSON.
+
+    The model stub answers a user message holding `[clarify]`, `[escalate]` or `[approval]` with that kind the first
+    time it sees the message, and with a result after that, since a resumed harness turn renders the same prompt;
+    each recorded run's message is unique.
+  - **Derived variants.** A test may derive a variant Foundry cannot be made to answer on demand, and the test names it
+    as derived:
+    - `TRUNCATED` and `APPEND_FAILED` details;
+    - an agent run's `CLARIFICATION` or `ESCALATION` at `agents/resume`. A plain agent run never writes such a wait:
+      an agent that answers `clarify` completes its run with that output, and only a harness turns it into a wait;
+    - a composition `SIGNAL` wait, which only a run from before activations has;
+    - an agent approval whose grant is `CONSUMED`, resolved at `agents/recover`. A continuation consumes the grant while
+      the run still waits and moves the run on in its next checkpoint, so that state cannot be arranged from outside;
+      an interrupted continuation leaves the run `RUNNING`, which is not a wait;
+    - an unknown wait route.
+  - **The browser gate.** `scripts/verify-foundry-webapp.mjs` checks the waits screen against those servers, hosted and
+    standalone, on both identity paths. For each Foundry it:
+    - starts an agent run whose tool needs approval;
+    - finds the run's wait in the list and approves it, then continues it;
+    - checks that the run completes;
+    - checks that its history shows `COMPLETE` and the events.
+
+    Wave 1's check of the `CHECKPOINT` note moves to the read-only Foundry, which binds no event store.
+
+    The secured token needs `foundry.wait.read`, `foundry.approval.read`, `foundry.approval.resolve` and
+    `foundry.agent.resume`. The gate needs one more setting, `UNFURL_FOUNDRY_APPROVAL_AGENT`: an agent both Foundries
+    serve whose only tool needs approval.

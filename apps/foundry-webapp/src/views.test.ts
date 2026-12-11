@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { FoundryAgentView, FoundryCompositionRunSummary, FoundryCompositionView, FoundryHistory, FoundryHistoryPage } from "@unfurl/foundry-client";
+import type { FoundryAgentView, FoundryCompositionRunSummary, FoundryCompositionView, FoundryCheckpointHistory, FoundryHistoryPage } from "@unfurl/foundry-client";
 import { loopLayout, patternLayout } from "@unfurl/graph-layout";
 import { HISTORY_PAGE_SIZE, MAX_HISTORY_PAGES, pollDelayMs, readWholeHistory } from "./history.js";
 import { agentPath, editCompositionPath, newCompositionPath, phasePath, runPath } from "./paths.js";
@@ -106,9 +106,9 @@ describe("view builders over recorded Foundry views", () => {
 
 describe("history reading and refresh pacing", () => {
   /** A recorded history split into pages of the requested size, as Foundry pages it. */
-  const pagedReader = (history: FoundryHistory<unknown>, size: number) => {
+  const pagedReader = (history: FoundryCheckpointHistory<unknown>, size: number) => {
     const requests: FoundryHistoryPage[] = [];
-    const read = async (page: FoundryHistoryPage): Promise<FoundryHistory<unknown>> => {
+    const read = async (page: FoundryHistoryPage): Promise<FoundryCheckpointHistory<unknown>> => {
       requests.push(page);
       const start = page.after === undefined ? 0 : Number(page.after);
       const end = start + size;
@@ -118,7 +118,7 @@ describe("history reading and refresh pacing", () => {
   };
 
   it("reads the whole timeline in order across pages", async () => {
-    const history = recordedBody<FoundryHistory<unknown>>("secured.agentHistory");
+    const history = recordedBody<FoundryCheckpointHistory<unknown>>("secured.agentHistory");
     const { read, requests } = pagedReader(history, 3);
     const whole = await readWholeHistory(read);
     assert.deepEqual(whole.timeline, history.timeline);
@@ -128,7 +128,7 @@ describe("history reading and refresh pacing", () => {
   });
 
   it("refuses a repeated cursor and a timeline past the page bound, never shortening it silently", async () => {
-    const history = recordedBody<FoundryHistory<unknown>>("secured.agentHistory");
+    const history = recordedBody<FoundryCheckpointHistory<unknown>>("secured.agentHistory");
     await assert.rejects(readWholeHistory(async () => ({ ...history, nextCursor: "same" })), /repeated a history cursor/);
     let next = 0;
     await assert.rejects(readWholeHistory(async () => ({ ...history, nextCursor: String(next++) })),
@@ -148,7 +148,7 @@ describe("history reading and refresh pacing", () => {
 
 describe("router outcomes in runs (recorded from Foundry slice 4)", () => {
   /** A recorded history's run summary. */
-  const runOf = (name: string) => recordedBody<FoundryHistory<FoundryCompositionRunSummary>>(name).run;
+  const runOf = (name: string) => recordedBody<FoundryCheckpointHistory<FoundryCompositionRunSummary>>(name).run;
   const view = (name: string) => recordedBody<FoundryCompositionView>(name);
 
   for (const path of ["secured", "open"] as const) {

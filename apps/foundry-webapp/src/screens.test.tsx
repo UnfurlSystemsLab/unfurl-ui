@@ -2,7 +2,7 @@ import { afterEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import { act } from "react-test-renderer";
 import { MemoryRouter } from "react-router-dom";
-import type { FoundryAgentRun, FoundryAgentView, FoundryCompositionRunSummary, FoundryCompositionView, FoundryHistory, FoundryProfile } from "@unfurl/foundry-client";
+import type { FoundryAgentRun, FoundryAgentView, FoundryCompositionRunSummary, FoundryCompositionView, FoundryCheckpointHistory, FoundryProfile } from "@unfurl/foundry-client";
 import { FoundryApp, FoundryBoundary } from "./FoundryApp.js";
 import { agentPath, compositionPath, phasePath, runPath } from "./paths.js";
 import {
@@ -141,7 +141,7 @@ describe("Console composition runs with tasks named like the drawing's elements"
     const runId = recordedRunId("open.compositionHistory");
     const renamed = (id: string) => (id === "draft" ? "output-gate" : id === "check" ? "response" : id);
     const view = recordedBody<FoundryCompositionView>("open.compositionView");
-    const history = recordedBody<FoundryHistory<FoundryCompositionRunSummary>>("open.compositionHistory");
+    const history = recordedBody<FoundryCheckpointHistory<FoundryCompositionRunSummary>>("open.compositionHistory");
     const replay = replayFoundry("open", {
       "GET /management/compositions/air-review%401.0.0/view": { status: 200, body: { ...view,
         tasks: view.tasks.map(task => ({ ...task, id: renamed(task.id) })),
@@ -166,7 +166,7 @@ describe("Console runs drawn from checkpoints", () => {
     const replay = replayFoundry("secured");
     const view = await renderAt(runPath("agent", runId), replayClient("secured", replay));
     const text = textOf(view);
-    const history = recordedBody<FoundryHistory<unknown>>("secured.agentHistory");
+    const history = recordedBody<FoundryCheckpointHistory<unknown>>("secured.agentHistory");
     assert.equal(history.source, "CHECKPOINT");
     assert.ok(text.includes(CHECKPOINT_NOTE));
     assert.match(text, /Status: COMPLETED/);
@@ -196,7 +196,7 @@ describe("Console refresh of a run in progress", () => {
   /** The recorded completed run turned back into one still running: the same run, as an earlier read would have seen it. */
   const running = () => {
     const run = recordedBody<FoundryAgentRun>("secured.agentRun");
-    const history = recordedBody<FoundryHistory<FoundryAgentRun>>("secured.agentHistory");
+    const history = recordedBody<FoundryCheckpointHistory<FoundryAgentRun>>("secured.agentHistory");
     const phases = run.phases.map(phase => ({ ...phase, status: "RUNNING" as const, completedAt: null }));
     return {
       run: { ...run, status: "RUNNING" as const, phases, output: null },
