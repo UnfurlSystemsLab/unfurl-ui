@@ -7,12 +7,16 @@
 // routes, so the Console has runs to draw. The secured and open Foundries must bind an agent definition store and a
 // composition definition store (Foundry from Phase 10 slice 4): on each mount the gate creates agents named
 // gate-<mount>-<time> through the editor (and one version directly, for the save conflict) and runs one, and creates a
-// ROUTER composition of the same name through the composition editor and runs it (wave 4, LLD 11.7). Configuration (all
-// required, nothing is defaulted):
+// ROUTER composition of the same name through the composition editor and runs it (wave 4, LLD 11.7). From wave 5 (LLD 12.7)
+// the Foundries are built from Phase 10 slice 5: on each mount the gate creates a supervisor agent <name>-lead whose agent
+// tool is UNFURL_FOUNDRY_AGENT, builds a SUPERVISOR composition on it in the editor, runs it, and follows the run down to its
+// worker's run; their model provider must call an agent tool it is offered (the wave 5 recordings' delegating provider stub
+// does). Configuration (all required, nothing is defaulted):
 //   UNFURL_FOUNDRY_SECURED_URL   a Foundry whose contract has identity (secured profile)
 //   UNFURL_FOUNDRY_SECURED_TOKEN a bearer token it accepts for the tenant, with the discover, read, start and create
 //                                permissions for agents and for compositions (foundry.composition.discover, .create,
-//                                .start and .read among them)
+//                                .start and .read among them), and agent:<UNFURL_FOUNDRY_AGENT>, the permission of the
+//                                supervisor's agent tool
 //   UNFURL_FOUNDRY_OPEN_URL      a Foundry whose contract has no identity (runtime profile)
 //   UNFURL_FOUNDRY_READONLY_URL  a Foundry without identity whose composition binds neither definition store, so agents
 //                                and compositions are both read-only there
@@ -324,6 +328,65 @@ async function checkCompositionEditing(page, root, base, identity, mount) {
 }
 
 /**
+ * Supervisors (LLD 12, wave 5) against a real Foundry from slice 5: a supervisor agent created through Foundry's create route,
+ * whose only tool is the agent tool of the gate's agent; a new SUPERVISOR composition in the editor running it, accepted by
+ * Foundry with its worker listed and drawn; saved and run; then, in the Console, the task's agent run opened from the
+ * composition run, and the worker's run opened from that supervisor run's Workers panel, a completed run of the gate's agent.
+ * The supervisor's model is the gate agent's own, read from its definition. `mount` names what the check creates.
+ */
+async function checkSupervisor(page, root, base, identity, mount) {
+  const id = `gate-${mount}-${Date.now().toString(36)}`;
+  const lead = `${id}-lead`;
+  const worker = await foundryCall(base, identity, "GET", `/management/agents/${encodeURIComponent(AGENT)}/definition`);
+  const agentTool = `agent:${AGENT}`;
+  await foundryCall(base, identity, "POST", "/management/agents", {
+    definition: {
+      id: lead, version: "1.0.0",
+      metadata: { promptTemplateRefs: [lead], contextPolicy: { tokenAllocation: 8192, retainToolResults: true, retainProvenance: false } },
+      phases: [{ id: "act", promptTemplateRef: lead, allowedToolRefs: [agentTool], dependencies: [], maxToolIterations: 1,
+        input: { userMessage: "$.agent.input.userMessage" } }],
+      edges: [], inputSchema: { type: "object", properties: { userMessage: { type: "string" } } },
+      defaultModelRef: worker.definition.defaultModelRef, toolRefs: [agentTool], skillRefs: [], delegationPolicy: { maxDepth: 1 }
+    },
+    prompts: { [lead]: "You delegate the request to your worker, then answer with its result." },
+    tools: []
+  });
+
+  await page.goto(root);
+  await page.getByRole("link", { name: "New SUPERVISOR composition", exact: true }).click();
+  await page.getByRole("heading", { name: "New SUPERVISOR" }).waitFor();
+  await field(page, "/definition/id").locator("input").fill(id);
+  await field(page, "/definition/tasks/0/target/agentRef").locator("select").selectOption(`${lead}@1.0.0`);
+  // Choosing the supervisor filled both of its task's scopes with its agent tool (LLD 12.3), which Foundry requires.
+  for (const scope of ["toolScope", "permissionScope"]) {
+    const value = await field(page, `/definition/tasks/0/${scope}`).locator("input").inputValue();
+    if (value !== agentTool) throw new Error(`the supervisor's ${scope} is "${value}", not its agent tool ${agentTool}`);
+  }
+  await page.getByText("Foundry accepts this draft.").waitFor();
+  const supervisor = page.getByRole("region", { name: "Supervisor" });
+  await supervisor.getByRole("link", { name: AGENT, exact: true }).waitFor();
+  await page.getByRole("region", { name: "Canvas" }).locator("svg.foundry-flow").getByLabel(AGENT, { exact: true }).waitFor();
+
+  // Saved and run: the composition run links its task's agent run, which lists the worker run it started.
+  await page.getByLabel("Run input (JSON)").fill(JSON.stringify({ userMessage: "wave 5 browser gate" }));
+  await page.getByRole("button", { name: "Save and run", exact: true }).click();
+  await page.getByText(CHECKPOINT_NOTE).waitFor();
+  await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  const task = page.getByRole("region", { name: "Canvas" }).locator("tr", { hasText: "supervise" });
+  const leadRun = (await task.locator("a").nth(1).innerText()).trim();
+  await task.locator("a").nth(1).click();
+  await page.getByRole("heading", { name: `Agent run ${leadRun}` }).waitFor();
+  const workers = page.getByRole("region", { name: "Workers" });
+  await workers.getByRole("link", { name: AGENT, exact: true }).waitFor({ timeout: 60_000 });
+  const workerLink = workers.locator("tr", { hasText: AGENT }).locator("a").nth(1);
+  const workerRun = (await workerLink.innerText()).trim();
+  await workerLink.click();
+  await page.getByRole("heading", { name: `Agent run ${workerRun}` }).waitFor();
+  await page.locator(".foundry-run-status", { hasText: "Status: COMPLETED" }).waitFor({ timeout: 60_000 });
+  await page.getByRole("region", { name: "Run" }).getByRole("link", { name: AGENT, exact: true }).waitFor();
+}
+
+/**
  * A Foundry whose composition binds neither definition store: every agent and composition editing entry point shows its
  * read-only reason instead.
  */
@@ -390,6 +453,7 @@ try {
     await checkScreens(page, hostedRoot, foundryRuns, identity);
     await checkEditing(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
     await checkCompositionEditing(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
+    await checkSupervisor(page, hostedRoot, base, identity, identity ? "hosted-secured" : "hosted-open");
     assert.equal(await page.getByRole("link", { name: "Foundry", exact: true }).count(), 1, "the host navigation offers Foundry");
     // Unmount: the host routes away, and the webapp's tree leaves the page.
     await page.evaluate(() => { history.pushState(null, "", "/components/elsewhere"); dispatchEvent(new PopStateEvent("popstate")); });
@@ -410,6 +474,7 @@ try {
     await checkScreens(page, standalone, foundryRuns, identity);
     await checkEditing(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
     await checkCompositionEditing(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
+    await checkSupervisor(page, standalone, base, identity, identity ? "standalone-secured" : "standalone-open");
     assertIdentityPath(requests, identity);
     assert.deepEqual(errors, []);
     await page.close();
@@ -441,6 +506,8 @@ try {
     "kept draft across reload, a real save conflict " +
     "keeping the draft, save and run); composition editing on every mount (a new router's issues on its routing fields, built " +
     "until Foundry accepts it and the canvas is drawn, saved and run, the Console's routing panel naming the chosen branch); " +
+    "supervisors on every mount (a SUPERVISOR composition on a created supervisor, its worker listed and drawn, saved and run, " +
+    "the task's agent run and then the worker's run opened from the Console); " +
     "the read-only reasons without the stores; unmount; and the standalone refusal of oidc " +
     "without a token source.");
 } finally {

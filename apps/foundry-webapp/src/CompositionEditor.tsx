@@ -1,8 +1,8 @@
 /**
- * The composition editor (LLD-foundry-configurator-and-console 11.4): a draft of Foundry's composition create request,
- * edited through the identity fields, the task list and the selected task, the pattern's own panel (the `ROUTER` editor's
- * classifier, branch conditions, `maxBranches` and `onNoRoute`; the `GRAPH` editor's edges), the schemas and the whole
- * definition as JSON. Every change is kept in the draft store and sent, debounced, to the validate route; the answer's issues
+ * The composition editor (LLD-foundry-configurator-and-console 11.4 and 12.4): a draft of Foundry's composition create
+ * request, edited through the identity fields, the task list and the selected task, the pattern's own panel (the `ROUTER`
+ * editor's classifier, branch conditions, `maxBranches` and `onNoRoute`; the `GRAPH` editor's edges; the `SUPERVISOR` panel's
+ * workers, as Foundry's view lists them), the schemas and the whole definition as JSON. Every change is kept in the draft store and sent, debounced, to the validate route; the answer's issues
  * land on the fields they name, and a valid answer's view redraws the canvas. Save and Run post the draft to Foundry through
  * the save flow the agent editor shares. The editor holds no rules of its own: Foundry decides what is valid.
  */
@@ -27,9 +27,12 @@ import {
   setClassifier,
   setConditionAt,
   setOnNoRoute,
+  setSupervisorAgent,
+  singleTaskReason,
   tasksOf,
   taskIds,
-  type CompositionDraft
+  type CompositionDraft,
+  type TaskAgentChoice
 } from "./compositionDraft.js";
 import { edgesOf, getAt, hasIssueUnder, placeIssues, pointer, removeAt, setAt, setNumberField, setTextField, stringsAt, textAt } from "./draft.js";
 import { IssueList, SaveStatus, ValidationStatus, parseRunInput, useSaveFlow } from "./draftEditing.js";
@@ -38,7 +41,7 @@ import { FieldIssues, JsonField, PlacedIssues, SelectField, TextField, type Choi
 import { useFoundrySession } from "./FoundryContext.js";
 import { useDraftValidation, type Loaded } from "./hooks.js";
 import { FailureNotice } from "./parts.js";
-import { compositionPath, runPath } from "./paths.js";
+import { agentPath, compositionPath, runPath } from "./paths.js";
 import { CompositionCanvas } from "./screens/CompositionScreen.js";
 
 /** Where the draft came from, as the header says it. */
@@ -84,7 +87,7 @@ export function compositionTargets(request: FoundryCompositionRequest, selected:
  */
 export function CompositionEditor({ initial, restoredAt, origin, store, agents, onDiscard }: {
   readonly initial: CompositionDraft; readonly restoredAt?: Date; readonly origin: CompositionOrigin;
-  readonly store: DraftRepository<FoundryCompositionRequest>; readonly agents: Loaded<readonly string[]>; readonly onDiscard: () => void;
+  readonly store: DraftRepository<FoundryCompositionRequest>; readonly agents: Loaded<readonly TaskAgentChoice[]>; readonly onDiscard: () => void;
 }) {
   const { client } = useFoundrySession();
   const navigate = useNavigate();
@@ -151,7 +154,7 @@ export function CompositionEditor({ initial, restoredAt, origin, store, agents, 
     }
   };
 
-  const agentChoices: readonly Choice[] = agents.state === "loaded" ? agents.value.map(ref => ({ value: ref, label: ref })) : [];
+  const agentChoices: readonly Choice[] = agents.state === "loaded" ? agents.value.map(agentChoice) : [];
 
   return (
     <PlacedIssues.Provider value={placed}>
@@ -203,6 +206,7 @@ export function CompositionEditor({ initial, restoredAt, origin, store, agents, 
           )}
           {pattern === "ROUTER" && <RouterPanel request={request} change={change} />}
           {pattern === "GRAPH" && <EdgesPanel request={request} change={change} />}
+          {pattern === "SUPERVISOR" && <SupervisorPanel request={request} view={lastView} accepted={answer?.valid === true} />}
 
           <section className="foundry-panel" aria-label="Schemas">
             <h2>Schemas</h2>
@@ -231,14 +235,22 @@ export function CompositionEditor({ initial, restoredAt, origin, store, agents, 
 /** The draft's one change function, as panels receive it. */
 type Change = (edit: (value: FoundryCompositionRequest) => FoundryCompositionRequest) => void;
 
-/** The task list: select, add and remove tasks; a `SINGLE` draft has exactly its one task. */
+/**
+ * A task agent as the agent field offers it (LLD 12.4): its reference, and the workers its agent tools name, so the author
+ * sees which agents can supervise.
+ */
+export function agentChoice(agent: TaskAgentChoice): Choice {
+  return { value: agent.ref, label: agent.workers.length > 0 ? `${agent.ref} (workers: ${agent.workers.join(", ")})` : agent.ref };
+}
+
+/** The task list: select, add and remove tasks; a `SINGLE` or `SUPERVISOR` draft has exactly its one task. */
 function TaskList({ request, current, issues, agentRef, onSelect, change }: {
   readonly request: FoundryCompositionRequest; readonly current: number; readonly issues: readonly FoundryDraftIssue[];
   readonly agentRef: string | null; readonly onSelect: (index: number) => void; readonly change: Change;
 }) {
   const [newTask, setNewTask] = useState("");
   const tasks = tasksOf(request);
-  const single = patternOf(request) === "SINGLE";
+  const single = singleTaskReason(patternOf(request));
   const classifier = patternOf(request) === "ROUTER" ? classifierOf(request) : null;
   return (
     <section className="foundry-panel" aria-label="Tasks">
@@ -262,7 +274,7 @@ function TaskList({ request, current, issues, agentRef, onSelect, change }: {
         </ul>
         <FieldIssues path="/definition/tasks" />
       </div>
-      {single ? <p className="foundry-hint">A SINGLE composition has exactly one task.</p> : (
+      {single !== null ? <p className="foundry-hint">{single}.</p> : (
         <form className="foundry-form" onSubmit={event => { event.preventDefault(); change(value => addTask(value, newTask.trim(), agentRef)); setNewTask(""); }}>
           <label>New task id <input value={newTask} onChange={event => setNewTask(event.target.value)} /></label>
           <button type="submit" disabled={!newTask.trim()}>{classifier !== null ? "Add branch" : "Add task"}</button>
@@ -272,9 +284,12 @@ function TaskList({ request, current, issues, agentRef, onSelect, change }: {
   );
 }
 
-/** The selected task: its id, agent, objective, projection, scopes, aggregation key and failure policy. */
+/**
+ * The selected task: its id, agent, objective, projection, scopes, aggregation key and failure policy. A supervisor's agent
+ * choice also refills both scopes with the chosen agent's agent tools ({@link setSupervisorAgent}, LLD 12.3).
+ */
 function TaskEditor({ request, index, agents, agentChoices, change }: {
-  readonly request: FoundryCompositionRequest; readonly index: number; readonly agents: Loaded<readonly string[]>;
+  readonly request: FoundryCompositionRequest; readonly index: number; readonly agents: Loaded<readonly TaskAgentChoice[]>;
   readonly agentChoices: readonly Choice[]; readonly change: Change;
 }) {
   const task = tasksOf(request)[index]!;
@@ -282,6 +297,8 @@ function TaskEditor({ request, index, agents, agentChoices, change }: {
   const at = (...segments: (string | number)[]) => pointer("definition", "tasks", index, ...segments);
   const [rename, setRename] = useState(taskId);
   useEffect(() => setRename(taskId), [taskId]);
+  // A supervisor's agent choice also refills its scopes with that agent's agent tools (LLD 12.3).
+  const supervised = patternOf(request) === "SUPERVISOR";
   return (
     <section className="foundry-panel" aria-label={`Task ${taskId}`}>
       <h2>Task {taskId}</h2>
@@ -300,7 +317,8 @@ function TaskEditor({ request, index, agents, agentChoices, change }: {
       {agents.state !== "failed" && (
         <SelectField label="Agent" path={at("target", "agentRef")} value={textAt(request, at("target", "agentRef"))} choices={agentChoices}
           none="(choose an agent)" {...(agents.state === "loading" ? { hint: "Loading the agents…" } : {})}
-          onChange={value => change(draft => setAt(draft, at("target", "agentRef"), value))} />
+          onChange={value => change(draft => supervised && agents.state === "loaded" && value !== ""
+            ? setSupervisorAgent(draft, value, agents.value) : setAt(draft, at("target", "agentRef"), value))} />
       )}
       <TextField label="Objective" path={at("objectiveTemplate")} value={textAt(request, at("objectiveTemplate"))}
         onChange={text => change(draft => setAt(draft, at("objectiveTemplate"), text))} />
@@ -314,6 +332,44 @@ function TaskEditor({ request, index, agents, agentChoices, change }: {
         onChange={text => change(draft => setTextField(draft, at("aggregationKey"), text))} />
       <SelectField label="Failure policy" path={at("failurePolicy")} value={textAt(request, at("failurePolicy"))} choices={FAILURE_POLICIES}
         none="(Foundry's default, FAIL_FAST)" onChange={value => change(draft => setTextField(draft, at("failurePolicy"), value))} />
+    </section>
+  );
+}
+
+/** Where a supervisor's workers are changed (LLD 12.4): they are its agent's agent tools, edited on that agent. */
+export const WORKERS_ARE_AGENT_TOOLS = "Workers are the supervisor agent's agent tools: change them on that agent.";
+
+/**
+ * The `SUPERVISOR` panel (LLD 12.4): the workers Foundry's last accepted view lists (`workers`), each linked to its agent,
+ * and where they are changed, linked to the supervisor task's agent. Nothing is derived here: until Foundry accepts the draft
+ * no workers are listed, and Foundry's `SUPERVISOR_WITHOUT_WORKERS` stands on the task's agent field.
+ */
+function SupervisorPanel({ request, view, accepted }: {
+  readonly request: FoundryCompositionRequest; readonly view: FoundryCompositionView | undefined; readonly accepted: boolean;
+}) {
+  const supervisor = textAt(request, pointer("definition", "tasks", 0, "target", "agentRef"));
+  const workers = view?.pattern === "SUPERVISOR" ? view.workers : [];
+  return (
+    <section className="foundry-panel" aria-label="Supervisor">
+      <h2>Supervisor</h2>
+      <p>{WORKERS_ARE_AGENT_TOOLS}{supervisor !== "" && <> The supervisor is <Link to={agentPath(supervisor)}>{supervisor}</Link>.</>}</p>
+      {workers.length === 0
+        ? <p className="foundry-note" role="note">No workers are listed: Foundry lists them once it accepts the draft, and refuses a supervisor whose agent declares no agent tool (SUPERVISOR_WITHOUT_WORKERS).</p>
+        : <>
+          {!accepted && <p className="foundry-note" role="note">The workers are as last validated: the current draft is not yet accepted.</p>}
+          <table className="foundry-table">
+            <caption>Workers</caption>
+            <thead><tr><th scope="col">Worker</th><th scope="col">Of task</th></tr></thead>
+            <tbody>
+              {workers.map(worker => (
+                <tr key={`${worker.supervisorTaskId}:${worker.agentRef}`}>
+                  <th scope="row"><Link to={agentPath(worker.agentRef)}>{worker.agentRef}</Link></th>
+                  <td>{worker.supervisorTaskId}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>}
     </section>
   );
 }

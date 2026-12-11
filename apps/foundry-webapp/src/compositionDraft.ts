@@ -1,11 +1,11 @@
 /**
- * The composition draft model (LLD-foundry-configurator-and-console 11.3 and 11.4): Foundry's composition create request
+ * The composition draft model (LLD-foundry-configurator-and-console 11.3, 11.4 and 12.3): Foundry's composition create request
  * `{definition}` being edited, changed only through wave 3's JSON Pointer functions, so keys the editor does not know pass
  * through untouched. Pure functions with no React and no requests; every change answers a new request (Immutable value). The
  * model holds no validation rules: whether a draft is valid is the validate route's answer alone. Where a change cannot be
  * made at all (a duplicate task id, a second task in a SINGLE draft) it is refused with the reason, and nothing changes.
  */
-import type { FoundryCompositionRequest, FoundryCompositionSource } from "@unfurl/foundry-client";
+import { servesSupervisors, type FoundryAgentSummary, type FoundryCompositionRequest, type FoundryCompositionSource, type FoundryProfile } from "@unfurl/foundry-client";
 import { edgesOf, getAt, pointer, removeAt, setAt, type DraftRequest } from "./draft.js";
 import type { Draft } from "./draftStore.js";
 
@@ -15,15 +15,48 @@ export type CompositionDraft = Draft<FoundryCompositionRequest>;
 /** A JSON object as the draft holds it. */
 type JsonObject = Readonly<Record<string, unknown>>;
 
-/** The patterns a new composition may have in wave 4 (LLD 11.1): those Foundry runs from its slice 4. */
-export const OFFERED_PATTERNS = ["GRAPH", "SINGLE", "ROUTER"] as const;
+/** The patterns every Foundry that serves composition authoring runs (LLD 11.1): those of its slice 4. */
+export const BASE_PATTERNS = ["GRAPH", "SINGLE", "ROUTER"] as const;
 
-/** One offered pattern. */
-export type OfferedPattern = typeof OFFERED_PATTERNS[number];
+/** The patterns this editor edits: wave 4's and, from wave 5, `SUPERVISOR` (LLD 12.1). */
+export const EDITABLE_PATTERNS = [...BASE_PATTERNS, "SUPERVISOR"] as const;
 
-/** Guard: a pattern this wave edits. */
-export function isOfferedPattern(pattern: string): pattern is OfferedPattern {
-  return (OFFERED_PATTERNS as readonly string[]).includes(pattern);
+/** One pattern this editor edits. */
+export type EditablePattern = typeof EDITABLE_PATTERNS[number];
+
+/**
+ * The patterns offered on this Foundry (LLD 12.1): wave 4's, and `SUPERVISOR` when the profile says the Foundry runs
+ * supervisors ({@link servesSupervisors}). Without a readable profile, only wave 4's.
+ */
+export function offeredPatterns(profile: FoundryProfile | undefined): readonly EditablePattern[] {
+  return profile !== undefined && servesSupervisors(profile) ? EDITABLE_PATTERNS : BASE_PATTERNS;
+}
+
+/** Guard: a pattern offered on this Foundry, from {@link offeredPatterns}. */
+export function isOfferedPattern(pattern: string, offered: readonly EditablePattern[]): pattern is EditablePattern {
+  return (offered as readonly string[]).includes(pattern);
+}
+
+/** An agent a task may run, as the editor offers it: its exact reference and the workers its agent tools name (LLD 12.4). */
+export type TaskAgentChoice = { readonly ref: string; readonly workers: readonly string[] };
+
+/** The prefix of an agent tool's reference, `agent:<id>@<version>` (Foundry LLD 6.1). */
+const AGENT_TOOL_PREFIX = "agent:";
+
+/** The agents Foundry lists as task agent choices, each with the workers of its `agent:` tool references, in list order. */
+export function taskAgentChoices(agents: readonly FoundryAgentSummary[]): TaskAgentChoice[] {
+  return agents.map(agent => ({ ref: `${agent.id}@${agent.version}`,
+    workers: agent.toolRefs.filter(toolRef => toolRef.startsWith(AGENT_TOOL_PREFIX)).map(toolRef => toolRef.slice(AGENT_TOOL_PREFIX.length)) }));
+}
+
+/**
+ * The agent a new composition's tasks start with (LLD 11.3 and 12.3): for a `SUPERVISOR`, the first listed agent with
+ * workers, else the first listed agent (Foundry's `SUPERVISOR_WITHOUT_WORKERS` then stands on it); for any other pattern, the
+ * first listed agent. Null when none is listed.
+ */
+export function defaultTaskAgent(pattern: EditablePattern, choices: readonly TaskAgentChoice[]): string | null {
+  const supervisor = pattern === "SUPERVISOR" ? choices.find(choice => choice.workers.length > 0) : undefined;
+  return (supervisor ?? choices[0])?.ref ?? null;
 }
 
 /** The draft's pattern (`GRAPH` when absent, as Foundry reads it). */
@@ -54,13 +87,16 @@ function newTask(id: string, agentRef: string | null): JsonObject {
 }
 
 /**
- * A new composition's request of a pattern (LLD 11.3). A `ROUTER` starts with a classifier and one branch joined by an edge
- * without a condition, and `routing: {}`: neither `maxBranches` nor `onNoRoute` is chosen for the author, so Foundry's issues
- * stand on those fields until the author chooses.
+ * A new composition's request of a pattern (LLD 11.3 and 12.3). A `ROUTER` starts with a classifier and one branch joined by
+ * an edge without a condition, and `routing: {}`: neither `maxBranches` nor `onNoRoute` is chosen for the author, so Foundry's
+ * issues stand on those fields until the author chooses. A `SUPERVISOR` has one task, `supervise`, and no edges: its workers
+ * are its agent's agent tools, which its task's scopes list ({@link setSupervisorAgent}).
  *
- * @param agentRef the agent each task starts with (the first listed), or null when none is listed
+ * @param agentRef the agent each task starts with ({@link defaultTaskAgent}), or null when none is listed
+ * @param choices  the listed agents, whose workers a supervisor's scopes take; unused by other patterns
  */
-export function newCompositionRequest(pattern: OfferedPattern, agentRef: string | null): FoundryCompositionRequest {
+export function newCompositionRequest(pattern: EditablePattern, agentRef: string | null,
+  choices: readonly TaskAgentChoice[] = []): FoundryCompositionRequest {
   const common = {
     id: "",
     version: "1.0.0",
@@ -74,7 +110,50 @@ export function newCompositionRequest(pattern: OfferedPattern, agentRef: string 
     return { definition: { ...common, tasks: [newTask("classify", agentRef), newTask("branch-1", agentRef)],
       edges: [{ from: "classify", to: "branch-1", when: null }], routing: {} } };
   }
+  if (pattern === "SUPERVISOR") {
+    const supervisor = { definition: { ...common, tasks: [{ ...newTask("supervise", null), toolScope: [], permissionScope: [] }], edges: [] } };
+    return agentRef === null ? supervisor : setSupervisorAgent(supervisor, agentRef, choices);
+  }
   return { definition: { ...common, tasks: [newTask("main", agentRef)], edges: [] } };
+}
+
+/**
+ * Chooses a supervisor's agent (LLD 12.3): the task's agent becomes `agentRef`, and both of its scopes are refilled, since a
+ * composition task narrows its agent to them and Foundry refuses a supervisor whose scopes leave out a worker
+ * (`SUPERVISOR_WORKER_OUT_OF_SCOPE`). The previous agent's agent tools are removed from each scope, the new agent's are
+ * appended, and every other entry the author listed stays, in order. An agent not among `choices` (the agents could not be
+ * listed) only changes the agent: its workers are unknown here, so the scopes are left for Foundry's issue to judge.
+ */
+export function setSupervisorAgent(request: FoundryCompositionRequest, agentRef: string,
+  choices: readonly TaskAgentChoice[]): FoundryCompositionRequest {
+  const at = (...segments: string[]) => pointer("definition", "tasks", 0, ...segments);
+  const previous = workerToolsOf(String(getAt(request, at("target", "agentRef")) ?? ""), choices);
+  const chosen = setAt(request, at("target", "agentRef"), agentRef);
+  const next = workerToolsOf(agentRef, choices);
+  if (next === null) return chosen;
+  return [at("toolScope"), at("permissionScope")].reduce((draft, path) => {
+    const kept = scopeAt(draft, path).filter(entry => !(previous ?? []).includes(entry) && !next.includes(entry));
+    return setAt(draft, path, [...kept, ...next]);
+  }, chosen);
+}
+
+/** The agent tools (`agent:<worker>`) of a listed agent, or null when `agentRef` is not among the choices. */
+function workerToolsOf(agentRef: string, choices: readonly TaskAgentChoice[]): string[] | null {
+  const choice = choices.find(candidate => candidate.ref === agentRef);
+  return choice === undefined ? null : choice.workers.map(worker => AGENT_TOOL_PREFIX + worker);
+}
+
+/** A scope's entries as the draft holds them; anything not a list of strings reads as empty. */
+function scopeAt(request: DraftRequest, path: string): string[] {
+  const value = getAt(request, path);
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+/** Why a task cannot be added to a draft of this pattern, or null when it can (LLD 11.4 and 12.3). */
+export function singleTaskReason(pattern: string): string | null {
+  if (pattern === "SINGLE") return "A SINGLE composition has exactly its one task";
+  if (pattern === "SUPERVISOR") return "A SUPERVISOR composition has exactly its one task; its workers are its agent's agent tools";
+  return null;
 }
 
 /** A draft derived from a composition's source (LLD 11.4): the same definition with the version cleared, so a save makes a new version. */
@@ -121,13 +200,15 @@ function renameIn(value: unknown, from: string, to: string): unknown {
 
 /**
  * Adds a task running `agentRef`. In a `ROUTER` it is a new branch, joined from the classifier by an edge without a condition
- * (Foundry then asks for one on that edge). A `SINGLE` draft has exactly its one task, and a used id is refused.
+ * (Foundry then asks for one on that edge). A `SINGLE` or `SUPERVISOR` draft has exactly its one task
+ * ({@link singleTaskReason}), and a used id is refused.
  */
 export function addTask(request: FoundryCompositionRequest, taskId: string, agentRef: string | null): FoundryCompositionRequest {
   if (!taskId.trim()) throw new Error("A task needs an id");
   if (taskIds(request).includes(taskId)) throw new Error(`Task ${taskId} already exists`);
   const pattern = patternOf(request);
-  if (pattern === "SINGLE") throw new Error("A SINGLE composition has exactly its one task");
+  const single = singleTaskReason(pattern);
+  if (single !== null) throw new Error(single);
   let next = setAt(request, pointer("definition", "tasks", tasksOf(request).length), newTask(taskId, agentRef));
   if (pattern === "ROUTER") {
     const classifier = classifierOf(request);

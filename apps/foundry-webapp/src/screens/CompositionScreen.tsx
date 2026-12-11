@@ -1,12 +1,12 @@
 import { Link, useParams } from "react-router-dom";
 import { servesCompositionAuthoring, type FoundryCompositionView } from "@unfurl/foundry-client";
-import { isOfferedPattern } from "../compositionDraft.js";
+import { isOfferedPattern, offeredPatterns } from "../compositionDraft.js";
 import { patternLayout } from "@unfurl/graph-layout";
 import { FlowPicture } from "../FlowPicture.js";
 import { useFoundrySession } from "../FoundryContext.js";
 import { useLoad } from "../hooks.js";
 import { FailureNotice } from "../parts.js";
-import { CONFIGURATOR_PATH, agentPath, editCompositionPath } from "../paths.js";
+import { CONFIGURATOR_PATH, agentPath, editCompositionPath, runPath } from "../paths.js";
 import { COMPOSITION_READ_ONLY_REASON, patternNotOfferedReason } from "./CompositionEditorScreen.js";
 import { compositionFlow, type OverlayMark } from "../views.js";
 
@@ -31,8 +31,8 @@ export function CompositionScreen() {
         <p className="foundry-meta">Source: {view.value.source}. Pattern: {view.value.pattern}. Digest: <code>{view.value.digest}</code></p>
         {profile.state === "loaded" && (!servesCompositionAuthoring(profile.value)
           ? <p className="foundry-note" role="note">{COMPOSITION_READ_ONLY_REASON}</p>
-          : !isOfferedPattern(view.value.pattern)
-            ? <p className="foundry-note" role="note">{patternNotOfferedReason(view.value.pattern)}</p>
+          : !isOfferedPattern(view.value.pattern, offeredPatterns(profile.value))
+            ? <p className="foundry-note" role="note">{patternNotOfferedReason(view.value.pattern, offeredPatterns(profile.value))}</p>
             : <p className="foundry-actions"><Link to={editCompositionPath(ref)}>{view.value.source === "deployment" ? "Save as new" : "Edit as a new version"}</Link></p>)}
         <CompositionCanvas view={view.value} />
       </>}
@@ -41,10 +41,14 @@ export function CompositionScreen() {
 }
 
 /**
- * The canvas of a composition (LLD 4 and 9.4), optionally with a run overlay. A pattern this UI does not draw yet, or a
- * graph that cannot be drawn, is said so above the task table; the table is always shown.
+ * The canvas of a composition (LLD 4, 9.4 and 12.6), optionally with a run overlay and, in a run, each task's agent run (the
+ * history's `childRunId`, null for a task not started). A pattern this UI does not draw yet, or a graph that cannot be drawn,
+ * is said so above the task table; the table is always shown, and a `SUPERVISOR`'s workers are listed under it.
  */
-export function CompositionCanvas({ view, overlay }: { readonly view: FoundryCompositionView; readonly overlay?: ReadonlyMap<string, OverlayMark> }) {
+export function CompositionCanvas({ view, overlay, taskRuns }: {
+  readonly view: FoundryCompositionView; readonly overlay?: ReadonlyMap<string, OverlayMark>;
+  readonly taskRuns?: ReadonlyMap<string, string | null>;
+}) {
   const picture = patternLayout(view.pattern, compositionFlow(view));
   return (
     <section className="foundry-panel" aria-label="Canvas">
@@ -54,17 +58,31 @@ export function CompositionCanvas({ view, overlay }: { readonly view: FoundryCom
       {picture.kind === "INVALID_GRAPH" && <p className="foundry-error" role="alert">The canvas cannot be drawn: {picture.reason}.</p>}
       <table className="foundry-table">
         <caption>Tasks</caption>
-        <thead><tr><th scope="col">Task</th><th scope="col">Agent</th>{overlay && <th scope="col">Status</th>}</tr></thead>
+        <thead><tr><th scope="col">Task</th><th scope="col">Agent</th>{overlay && <th scope="col">Status</th>}{taskRuns && <th scope="col">Agent run</th>}</tr></thead>
         <tbody>
-          {view.tasks.map(task => (
-            <tr key={task.id}>
-              <th scope="row">{task.id}</th>
-              <td><Link to={agentPath(task.agentRef)}>{task.agentRef}</Link></td>
-              {overlay && <td>{overlay.get(task.id)?.status ?? "pending"}{overlay.get(task.id)?.note ? ` (${overlay.get(task.id)!.note})` : ""}</td>}
-            </tr>
-          ))}
+          {view.tasks.map(task => {
+            const childRunId = taskRuns?.get(task.id) ?? null;
+            return (
+              <tr key={task.id}>
+                <th scope="row">{task.id}</th>
+                <td><Link to={agentPath(task.agentRef)}>{task.agentRef}</Link></td>
+                {overlay && <td>{overlay.get(task.id)?.status ?? "pending"}{overlay.get(task.id)?.note ? ` (${overlay.get(task.id)!.note})` : ""}</td>}
+                {taskRuns && <td>{childRunId !== null ? <Link to={runPath("agent", childRunId)}>{childRunId}</Link> : "not started"}</td>}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
+      {view.pattern === "SUPERVISOR" && (view.workers.length === 0
+        ? <p className="foundry-note" role="note">Foundry lists no workers for this supervisor: its agent declares no agent tool it can resolve.</p>
+        : <ul className="foundry-list" aria-label="Workers">
+          {view.workers.map(worker => (
+            <li key={`${worker.supervisorTaskId}:${worker.agentRef}`}>
+              Worker <Link to={agentPath(worker.agentRef)}>{worker.agentRef}</Link>, an agent tool of {worker.supervisorTaskId}
+              {taskRuns ? "; its runs are listed on the supervisor task's agent run" : ""}
+            </li>
+          ))}
+        </ul>)}
       {view.edges.length > 0 && (
         <ul className="foundry-list" aria-label="Edges">
           {view.edges.map(edge => <li key={`${edge.from}->${edge.to}`}>{edge.from} to {edge.to} ({edge.kind}){edge.when ? ` when ${edge.when}` : ""}</li>)}

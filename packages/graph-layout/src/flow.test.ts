@@ -24,6 +24,16 @@ function task(id: string): FlowNode {
   return { id, label: id, kind: "TASK" };
 }
 
+/** Fixture: a supervisor's worker node. */
+function worker(id: string): FlowNode {
+  return { id, label: id, kind: "WORKER" };
+}
+
+/** Fixture: a supervisor's delegation edge to a worker. */
+function delegation(from: string, to: string): FlowEdge {
+  return { id: `${from}->${to}`, from, to, kind: "DELEGATION", label: "agent tool" };
+}
+
 /** Fixture: a flow edge. */
 function flow(from: string, to: string): FlowEdge {
   return { id: `${from}->${to}`, from, to, kind: "FLOW" };
@@ -160,8 +170,51 @@ describe("patternLayout", () => {
   });
 
   it("answers the patterns it does not draw yet", () => {
-    for (const pattern of ["SUPERVISOR", "HANDOFF"]) {
-      assert.deepEqual(patternLayout(pattern, { nodes: [task("a")], edges: [] }), { kind: "UNSUPPORTED_PATTERN", pattern });
-    }
+    assert.deepEqual(patternLayout("HANDOFF", { nodes: [task("a")], edges: [] }), { kind: "UNSUPPORTED_PATTERN", pattern: "HANDOFF" });
+  });
+});
+
+describe("patternLayout SUPERVISOR", () => {
+  it("draws the supervisor on top, its workers below in order, then the gate and the response under the supervisor", () => {
+    const picture = positioned(patternLayout("SUPERVISOR", { nodes: [task("lead"), worker("w:writer"), worker("w:checker")],
+      edges: [delegation("lead", "w:writer"), delegation("lead", "w:checker")] }));
+    const lead = at(picture, "lead"), writer = at(picture, "w:writer"), checker = at(picture, "w:checker");
+    const gate = ofKind(picture, "GATE"), response = ofKind(picture, "RESPONSE");
+    assert.equal(lead.y, 0);
+    assert.equal(writer.y, checker.y);
+    assert.ok(writer.y > lead.y, "workers are below the supervisor");
+    assert.ok(writer.x > lead.x && checker.x > writer.x, "workers keep their order, right of the supervisor's column");
+    assert.equal(gate.x, lead.x);
+    assert.ok(gate.y > writer.y, "the gate is after the workers' row");
+    assert.ok(response.y > gate.y && response.x === gate.x);
+    assert.deepEqual(picture.edges.filter(edge => edge.kind === "TO_GATE").map(edge => [edge.from, edge.to]), [["lead", gate.id]]);
+    assert.deepEqual(picture.edges.filter(edge => edge.kind === "DELEGATION").map(edge => edge.to), ["w:writer", "w:checker"]);
+    assert.equal(picture.edges.filter(edge => edge.from === "w:writer" || edge.from === "w:checker").length, 0, "no edge leaves a worker");
+  });
+
+  it("draws a supervisor without workers, the gate on the row below it", () => {
+    const picture = positioned(patternLayout("SUPERVISOR", { nodes: [task("lead")], edges: [] }));
+    assert.equal(ofKind(picture, "GATE").y, at(picture, "lead").y + FLOW_NODE_HEIGHT + 84);
+  });
+
+  it("keeps a task named like a drawing element and takes fresh ids for the gate and response", () => {
+    const picture = positioned(patternLayout("SUPERVISOR", { nodes: [task("output-gate"), worker("response")],
+      edges: [delegation("output-gate", "response")] }));
+    assert.notEqual(ofKind(picture, "GATE").id, "output-gate");
+    assert.notEqual(ofKind(picture, "RESPONSE").id, "response");
+    assert.equal(at(picture, "output-gate").kind, "TASK");
+  });
+
+  it("refuses a graph that is not a supervisor, saying why", () => {
+    assert.deepEqual(patternLayout("SUPERVISOR", { nodes: [task("a"), task("b")], edges: [] }),
+      { kind: "INVALID_GRAPH", reason: "a supervisor composition has exactly one task; found 2" });
+    assert.deepEqual(patternLayout("SUPERVISOR", { nodes: [task("a"), worker("w")], edges: [flow("a", "w")] }),
+      { kind: "INVALID_GRAPH", reason: "edge a->w is a FLOW edge; a supervisor composition has only delegations" });
+    assert.deepEqual(patternLayout("SUPERVISOR", { nodes: [task("a"), worker("w")], edges: [] }),
+      { kind: "INVALID_GRAPH", reason: "worker w has 0 delegations into it; a worker has exactly one, from the supervisor" });
+    assert.deepEqual(patternLayout("SUPERVISOR", { nodes: [task("a"), worker("w"), worker("v")],
+      edges: [delegation("a", "w"), delegation("w", "v")] }),
+      { kind: "INVALID_GRAPH", reason: "edge w->v delegates from w; only the supervisor a delegates" });
+    assert.equal(patternLayout("SUPERVISOR", { nodes: [task("a")], edges: [delegation("a", "ghost")] }).kind, "INVALID_GRAPH");
   });
 });
