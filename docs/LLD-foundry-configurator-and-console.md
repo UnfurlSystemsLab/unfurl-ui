@@ -1035,7 +1035,10 @@ event histories (13.5), and the worker continuation in the waits screen (13.4).
 
 ### 13.4 The waits screen
 
-- **The list.** Pages of 50 from `GET /management/waits`, with "Load more" while `nextCursor` is set. Each item shows:
+- **The list.** Pages of 50 from `GET /management/waits`, with "Load more" while `nextCursor` is set. Every page belongs
+  to one filter, tenant and refresh generation. Changing any of them or unmounting invalidates outstanding page reads,
+  including pagination successes and failures. Only one next-page request may be in flight for that generation, so
+  a late page cannot restore waits removed by a filter or decision, or duplicate a page. Each item shows:
   - its kind;
   - its run: the run id links the agent or composition run in the Console, and a harness run's id is shown as text
     (the Console has no harness screen);

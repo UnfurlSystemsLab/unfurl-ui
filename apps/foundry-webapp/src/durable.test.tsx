@@ -530,6 +530,33 @@ for (const path of PATHS) {
       await act(async () => { view.unmount(); });
     });
 
+    /** Regression: delayed pagination belongs to its original filter, including failures and duplicate clicks. */
+    it("drops a late next page after changing the filter (derived pagination)", async () => {
+      for (const fails of [false, true]) {
+        let finish!: (value: { status: number; body: unknown }) => void;
+        const delayed = new Promise<{ status: number; body: unknown }>(resolve => { finish = resolve; });
+        const next = waitsOf(name("waits.escalation"));
+        const clarification = waitIn(name("waits.harness"), "CLARIFICATION");
+        const { view, replay } = await openAt(path, WAITS_PATH, {
+          [WAITS_READ]: page(waitsOf(name("waits.harness")), "page-2"),
+          [`${WAITS_READ}&cursor=page-2`]: () => delayed,
+          [`${WAITS_READ}&kind=CLARIFICATION`]: page([clarification])
+        });
+        const load = buttonIn(view.root, "Load more");
+        await act(async () => { load.props.onClick(); load.props.onClick(); });
+        assert.equal(replay.sent.filter(call => call.url.includes("cursor=page-2")).length, 1);
+        const box = view.root.find(node => node.type === "label" && textIn(node).trim() === "CLARIFICATION").findByType("input");
+        await act(async () => { box.props.onChange({ target: { checked: true } }); });
+        await settle();
+        await act(async () => { finish(fails ? { status: 503, body: { message: "old page failed" } } : { status: 200, body: { items: next, nextCursor: null } }); });
+        await settle();
+        itemOf(view, clarification);
+        assert.equal(view.root.findAll(node => node.type === "li").length, 1);
+        assert.ok(!textOf(view).includes("old page failed"));
+        await act(async () => { view.unmount(); });
+      }
+    });
+
     it("shows an approval's tool arguments only when asked, and says when it is no longer pending (decided derived)", async () => {
       const wait = waitIn(name("waits.pending"), "APPROVAL");
       const shown = await openAt(path, WAITS_PATH, { [WAITS_READ]: answer(name("waits.pending")) });

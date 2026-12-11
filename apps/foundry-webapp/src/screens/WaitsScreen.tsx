@@ -98,27 +98,40 @@ export function WaitsScreen() {
   const grants = useRef(new Map<string, FoundryHarnessGrant>());
   const [, setGrantCount] = useState(0);
   const kindKey = kinds.join(",");
+  const listVersion = useRef(0);
+  const morePending = useRef(false);
 
   // Reads the first page again whenever the filter changes or a decision asks for it; a late answer for an older read is dropped.
   useEffect(() => {
-    let current = true;
+    const version = ++listVersion.current;
+    morePending.current = false;
     setList(previous => ({ ...previous, state: "loading", loadingMore: false }));
     client.waits({ limit: WAITS_PAGE_SIZE, ...(kinds.length > 0 ? { kind: kinds } : {}) }).then(
-      page => { if (current) { setList({ state: "loaded", items: page.items, nextCursor: page.nextCursor, loadingMore: false }); setMessages(new Map()); } },
-      error => { if (current) setList({ state: "failed", items: [], nextCursor: null, error, loadingMore: false }); });
-    return () => { current = false; };
+      page => { if (version === listVersion.current) { setList({ state: "loaded", items: page.items, nextCursor: page.nextCursor, loadingMore: false }); setMessages(new Map()); } },
+      error => { if (version === listVersion.current) setList({ state: "failed", items: [], nextCursor: null, error, loadingMore: false }); });
+    return () => { listVersion.current++; };
     // The filter and the generation name the read; the client is the session's and does not change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kindKey, generation, tenantId]);
 
-  /** Reads the next page and appends it. */
+  /** Iterator: appends one next page only to the filter/refresh that requested it; stale answers and failures are dropped. */
   const loadMore = () => {
-    if (list.nextCursor === null) return;
+    if (list.state !== "loaded" || list.nextCursor === null || morePending.current) return;
     const cursor = list.nextCursor;
+    const version = listVersion.current;
+    morePending.current = true;
     setList(previous => ({ ...previous, loadingMore: true }));
     client.waits({ limit: WAITS_PAGE_SIZE, cursor, ...(kinds.length > 0 ? { kind: kinds } : {}) }).then(
-      page => setList(previous => ({ state: "loaded", items: [...previous.items, ...page.items], nextCursor: page.nextCursor, loadingMore: false })),
-      error => setList(previous => ({ ...previous, loadingMore: false, error })));
+      page => {
+        if (version !== listVersion.current) return;
+        morePending.current = false;
+        setList(previous => ({ state: "loaded", items: [...previous.items, ...page.items], nextCursor: page.nextCursor, loadingMore: false }));
+      },
+      error => {
+        if (version !== listVersion.current) return;
+        morePending.current = false;
+        setList(previous => ({ ...previous, loadingMore: false, error }));
+      });
   };
 
   /** Carries out one decision of one wait, then reads the list again or keeps the item's refusal. */
