@@ -817,18 +817,24 @@ export*. Studio adds no rule of its own: Fabric decides, and Studio shows Fabric
   history like any operation. The result lists every component of the deployment with its state: *Included* (with the
   number of files and a short bundle digest), *Not exportable* ("this component does not declare authored
   configuration"), or *Failed* with Fabric's code and detail. A failed export stores nothing, and the result says so.
-- **Exports list.** Manage environments has an **Authored configuration exports** tab: the tenant's exports, newest
+- **Exports list.** Manage environments has an **Authored configuration exports** section: the tenant's exports, newest
   first, each with its short reference, source environment and deployment, contract hash and components. Each can be
-  downloaded as its ZIP. Records are read-only; nothing in Studio edits an export.
+  downloaded as its ZIP, fetched through the client with the route's identity headers (`HttpTransport.requestBytes`; a
+  plain link could not carry the bearer token) and handed to the browser as a local file. Records are read-only;
+  nothing in Studio edits an export.
 - **Binding to an environment.** The environment form's target section has an **Authored configuration** field. It
   picks an export from the list, or takes a pasted `sha256:` reference, and saves it as the target option
   `runtimeInput.configurationPath`. Clearing the field removes the option. Fabric's save problems (for example
   `CONFIGURATION_INVALID`) are shown next to the field. The emit plan card shows the export's emit problems,
   `CONFIGURATION_CONTRACT_MISMATCH` among them, with Fabric's message, which names both hashes.
-- **Seed state.** A deployment's observations show `configurationSeed.<service>` per component: *Applied*,
-  *Already applied*, or *Not applied: the component already has configuration* (with both digests, as a warning, not
-  an error). A component that refused to start for its configuration shows the apply failure's reason, which names the
-  code.
+- **Seed state.** A deployment's observations show `configurationSeed.<service>` per component (unfurl-fabric HLD
+  section 9.3): *Applied*, *Already applied*, *None* (nothing was delivered for this tenant), or *Not applied: the
+  component already has configuration* (with both digests, as a warning, not an error). *Not observed* shows
+  `configurationSeed.<service>.reason` in words: no execution worker (`NO_WORKER`), no export principal bound
+  (`NO_PRINCIPAL`), an answer outside the shape (`INVALID`), or the D-CX code (for example `UNREACHABLE`); it is a
+  note, never a failure, because observing never changes the apply's result. `configurationSeed` = `REQUEST_INVALID`
+  shows once for the deployment. A component that refused to start for its configuration shows the apply failure's
+  reason, which names the code.
 - **Downloads.** Studio's export downloads include the bound configuration export, when the chosen environment has
   one, beside the contract artifacts.
 - **Both identity paths.** The routes carry the same tenant and identity headers as deployment calls. Without identity,
