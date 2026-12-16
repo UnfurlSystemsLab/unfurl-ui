@@ -99,6 +99,7 @@ export type WorkbenchClient = Pick<
   | "functionalTestCapabilities" | "runFunctionalTests" | "cancelFunctionalTests"
   | "deploymentCapabilities" | "deploymentHistory" | "deploySession"
   | "reconcileDeployment" | "deploymentAction" | "deploymentTargets" | "uploadDeploymentRuntimeInput"
+  | "startConfigurationExport" | "listConfigurationExports" | "downloadConfigurationExport"
   | "listEnvironments" | "saveEnvironment" | "deleteEnvironment" | "loadEmitPlan"
 >;
 

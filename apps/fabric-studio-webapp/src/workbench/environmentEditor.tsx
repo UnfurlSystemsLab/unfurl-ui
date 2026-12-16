@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { runtimeFolderArchive } from "./runtimeFolderArchive.js";
-import { studioErrorMessage, type StudioEnvironmentProblem, type StudioDeploymentTargetDescriptor } from "@unfurl/fabric-validation-client";
+import { CONFIGURATION_OPTION, ConfigurationExportField, ConfigurationExportsList } from "./ConfigurationExports.js";
+import { studioErrorMessage, type StudioConfigurationExportRecord, type StudioEnvironmentProblem,
+  type StudioDeploymentTargetDescriptor } from "@unfurl/fabric-validation-client";
 import {
   emptyEnvironmentForm,
   formFromEnvironment,
@@ -131,6 +133,8 @@ export function EnvironmentEditor({ composition }: { readonly composition: Workb
   const [saving, setSaving] = useState(false);
   const [uploadError, setUploadError] = useState<string>();
   const [uploading, setUploading] = useState(false);
+  // The tenant's configuration exports, which the environment form offers for its Authored configuration field.
+  const [exports, setExports] = useState<readonly StudioConfigurationExportRecord[]>([]);
 
   /** Adapter: pins an uploaded configuration ZIP in the unsaved environment; saving commits the reference. */
   async function uploadRuntimeInput(key: string, archive: File) {
@@ -179,8 +183,9 @@ export function EnvironmentEditor({ composition }: { readonly composition: Workb
       <button type="button" className="secondary" onClick={() => { setOutcome(undefined); setEditing({ form: emptyEnvironmentForm(), revision: 0 }); }}>New environment</button>
       {outcome && <OutcomeNotice outcome={outcome} onReload={() => { composition.commands.reloadEnvironments(); setEditing(undefined); setOutcome(undefined); }} />}
       {editing && <RuntimeInputUpload busy={uploading || saving} error={uploadError} onUpload={uploadRuntimeInput} />}
+      <ConfigurationExportsList client={composition.secretClient} tenantId={composition.tenantId} onRecords={setExports} />
       {editing && (
-        <EnvironmentFormFields form={editing.form} creating={editing.revision === 0} problems={problems} targets={targets}
+        <EnvironmentFormFields form={editing.form} creating={editing.revision === 0} problems={problems} targets={targets} exports={exports}
           onChange={form => setEditing({ ...editing, form })} saving={saving || uploading}
           onSave={() => void run(() => composition.commands.saveEnvironment(requestFromForm(editing.form, editing.revision)))}
           onCancel={() => { setEditing(undefined); setOutcome(undefined); }} />
@@ -250,15 +255,19 @@ function OutcomeNotice({ outcome, onReload }: { readonly outcome: EnvironmentOut
  * shows the problems Fabric named for its path, and a problem no field names is listed under the form. Exported so the
  * placement of Fabric's problems can be rendered on its own.
  */
-export function EnvironmentFormFields({ form, creating, problems, onChange, onSave, onCancel, saving, targets = [] }: {
+export function EnvironmentFormFields({ form, creating, problems, onChange, onSave, onCancel, saving, targets = [], exports = [] }: {
   readonly form: EnvironmentForm; readonly creating: boolean; readonly problems: readonly StudioEnvironmentProblem[];
   readonly onChange: (form: EnvironmentForm) => void; readonly onSave: () => void; readonly onCancel: () => void; readonly saving: boolean;
   readonly targets?: readonly StudioDeploymentTargetDescriptor[];
+  /** The tenant's configuration exports, offered by the Authored configuration field. */
+  readonly exports?: readonly StudioConfigurationExportRecord[];
 }) {
   const set = <K extends keyof EnvironmentForm>(key: K) => (value: EnvironmentForm[K]) => onChange({ ...form, [key]: value });
   const unplaced = problems.filter(problem => !PLACED_PATHS.some(path => problem.path === path || problem.path.startsWith(`${path}.`)));
   const fields = targets.find(target => target.kind === form.kind)?.inputs ?? [];
-  const declaredKeys = new Set(fields.map(field => field.key));
+  // The authored configuration has its own field, so it is never also an Options row.
+  const declaredKeys = new Set([...fields.map(field => field.key), CONFIGURATION_OPTION]);
+  const configurationPath = `target.options.${CONFIGURATION_OPTION}`;
   return (
     <form aria-label="Environment" onSubmit={event => { event.preventDefault(); onSave(); }}>
       <fieldset disabled={saving}>
@@ -280,9 +289,12 @@ export function EnvironmentFormFields({ form, creating, problems, onChange, onSa
         <Field label="Environment" value={form.environment} onChange={set("environment")} problems={[]} />
         <Field label="Region" value={form.region} onChange={set("region")} problems={[]} />
         <Field label="Endpoint" value={form.endpoint} onChange={set("endpoint")} problems={[]} />
+        <ConfigurationExportField value={form.options.find(option => option.key === CONFIGURATION_OPTION)?.value ?? ""} exports={exports}
+          problems={problemsAt(problems, configurationPath)} onChange={value => set("options")([
+            ...form.options.filter(option => option.key !== CONFIGURATION_OPTION), ...(value ? [{ key: CONFIGURATION_OPTION, value }] : [])])} />
         <Rows label="Options" rows={form.options.filter(option => !declaredKeys.has(option.key))}
           onChange={rows => set("options")([...form.options.filter(option => declaredKeys.has(option.key)), ...rows])}
-          problems={problemsAt(problems, "target.options")} />
+          problems={problemsAt(problems, "target.options").filter(problem => problemsAt([problem], configurationPath).length === 0)} />
         <Lines label="Credential references" value={form.credentialRefs} onChange={set("credentialRefs")} hint="names or labels, one per line; never a value"
           problems={problems.filter(problem => problem.path === "target")} />
       </fieldset>

@@ -418,6 +418,12 @@ export function createMockStudioApiFetch(fixtures: MockStudioApiFixtures = {}): 
       return new Response(JSON.stringify({ available: false, version: "http-functional/1", services: [], message: "Functional testing requires a live authorized execution worker." }), { headers: { "Content-Type": "application/json" } });
     if (/\/functional-tests(?:\/[^/]+\/cancel)?$/.test(path))
       return new Response(JSON.stringify({ error: "Fixture mode cannot execute functional tests." }), { status: 400, headers: { "Content-Type": "application/json" } });
+    // Configuration exports are read from a live deployment: fixture mode has none to list and cannot start or serve one.
+    if (/^\/studio\/tenants\/[^/]+\/configuration-exports$/.test(path) && method === "GET")
+      return new Response("[]", { headers: { "Content-Type": "application/json" } });
+    if (/^\/studio\/tenants\/[^/]+\/(?:configuration-exports\/[^/]+(?:\/content)?|deployment-environments\/[^/]+\/deployments\/[^/]+\/configuration-exports)$/.test(path))
+      return new Response(JSON.stringify({ error: "Configuration export requires a live Fabric host and execution worker." }),
+        { status: 400, headers: { "Content-Type": "application/json" } });
     if (/^\/studio\/tenants\/[^/]+\/deployment-targets$/.test(path))
       return new Response("[]", { headers: { "Content-Type": "application/json" } });
     if (/^\/studio\/tenants\/[^/]+\/deployment-environments\/[^/]+\/capabilities$/.test(path))
