@@ -10,7 +10,7 @@ import {
   type EnvironmentOutcome,
   type KeyValue
 } from "./environments.js";
-import { emitPlanStatus } from "./overlays.js";
+import { emitPlanStatus, secretDelivery } from "./overlays.js";
 import { currentEmitPlan, staleMessage, type WorkbenchData } from "./workbenchData.js";
 import type { WorkbenchComposition } from "./useWorkbenchComposition.js";
 
@@ -54,8 +54,8 @@ export function EnvironmentSection({ composition }: { readonly composition: Work
 
 /**
  * Substrate & Topology's Emit Plan card (§5.5): the current emit plan for the chosen environment, Fabric's absent reason,
- * or why there is none. Hashes are this preview run's and are labelled so; a secret request shows its name, bound
- * component and store hint, never a value.
+ * or why there is none. Hashes are this preview run's and are labelled so; a secret request shows its reference, bound
+ * component and how it is delivered, never a value.
  */
 export function EmitPlanSection({ data }: { readonly data: WorkbenchData }) {
   const status = emitPlanStatus(data);
@@ -98,7 +98,7 @@ function EmitPlanFacts({ plan }: { readonly plan: NonNullable<ReturnType<typeof 
         : (
           <ul aria-label="Secret requests">
             {plan.requiredSecrets.map(secret => (
-              <li key={secret.name}><code>{secret.name}</code> <small>{`bound to ${secret.boundComponentId}, store hint ${secret.targetStoreHint}`}</small></li>
+              <li key={`${secret.boundComponentId}:${secret.reference}`}><code>{secret.reference}</code> <small>{secretDelivery(secret)}</small></li>
             ))}
           </ul>
         )}
@@ -315,6 +315,25 @@ export function EnvironmentFormFields({ form, creating, problems, onChange, onSa
         )}
       </fieldset>
       <fieldset disabled={saving}>
+        <legend>Secret store</legend>
+        <label className="studio-checkbox">
+          <input type="checkbox" checked={form.secretStoreOn} onChange={event => onChange({ ...form, secretStoreOn: event.target.checked })} />
+          Deliver component secrets (HLD-E3: the store keeps the values, components receive them as files)
+        </label>
+        {form.secretStoreOn && (
+          <>
+            <Field label="Store kind" value={form.secretStoreKind} onChange={set("secretStoreKind")} hint="unfurl-managed"
+              problems={problemsAt(problems, "secretStore.kind")} />
+            <Field label="Access mode" value={form.secretStoreMode} onChange={set("secretStoreMode")} hint="files"
+              problems={problemsAt(problems, "secretStore.mode")} />
+            <Lines label="Component secrets" value={form.componentSecrets} onChange={set("componentSecrets")}
+              hint="<component id, as the emit plan's secret requests name it>=secret://<tenant>/<path>, one per line; never a value"
+              problems={problems.filter(problem => problem.path === "secretStore" || problem.path === "secretStore.settings"
+                || problem.path === "secretStore.bootstrapCredentialRef" || problem.path.startsWith("secretStore.componentSecrets"))} />
+          </>
+        )}
+      </fieldset>
+      <fieldset disabled={saving}>
         <legend>Hosted components and documentation</legend>
         <Lines label="Hosted component configuration" value={form.componentConfig} onChange={set("componentConfig")} hint="<claimUri>#<key>=<value>, one per line" problems={problemsAt(problems, "bindings.componentConfig")} />
         <Field label="Default documentation visibility" value={form.visibilityDefault} onChange={set("visibilityDefault")} hint="public, internal or private" problems={problemsAt(problems, "bindings.documentation")} />
@@ -334,7 +353,7 @@ export function EnvironmentFormFields({ form, creating, problems, onChange, onSa
 
 /** The field paths the form places next to a field; any other problem is listed under the form. */
 const PLACED_PATHS = ["name", "target.kind", "target", "bindings.serviceBaseUrls", "bindings.timeoutMs", "bindings.identity",
-  "bindings.componentConfig", "bindings.documentation", "bindings.disabledBindings"];
+  "bindings.componentConfig", "bindings.documentation", "bindings.disabledBindings", "secretStore"];
 
 function Field({ label, value, onChange, problems, hint, type, disabled }: {
   readonly label: string; readonly value: string; readonly onChange: (value: string) => void;

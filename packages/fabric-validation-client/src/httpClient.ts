@@ -416,11 +416,16 @@ export function createHttpStudioFabricClient(options: HttpStudioFabricClientOpti
       `/studio/tenants/${encodeURIComponent(tenantId)}/assemblies/${encodeURIComponent(assemblyId)}/sessions/${encodeURIComponent(sessionId)}/deployments`, body, tenantHeaders(tenantId, authContext)),
     getDeploymentSecrets: async ({ tenantId, environment }) => transport.request<StudioDeploymentSecretStatus>("GET",
       `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets`, undefined, tenantHeaders(tenantId, authContext)),
+    // A secret:// reference contains "/", so it travels in the body or query, never the path (LLD-fabric-studio-api).
     saveDeploymentSecret: async ({ tenantId, environment, name, expectedRevision, value }) => transport.request<StudioDeploymentSecretStatus>("PUT",
-      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets/${encodeURIComponent(name)}`,
-      { expectedRevision, value }, tenantHeaders(tenantId, authContext)),
+      isSecretReference(name)
+        ? `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets`
+        : `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets/${encodeURIComponent(name)}`,
+      isSecretReference(name) ? { reference: name, expectedRevision, value } : { expectedRevision, value }, tenantHeaders(tenantId, authContext)),
     removeDeploymentSecret: async ({ tenantId, environment, name, expectedRevision }) => transport.request<StudioDeploymentSecretStatus>("DELETE",
-      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets/${encodeURIComponent(name)}${queryString({ expectedRevision })}`,
+      isSecretReference(name)
+        ? `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets${queryString({ reference: name, expectedRevision })}`
+        : `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/secrets/${encodeURIComponent(name)}${queryString({ expectedRevision })}`,
       undefined, tenantHeaders(tenantId, authContext)),
     getSigningKey: async ({ tenantId }) => transport.request<StudioSigningKeyStatus>("GET",
       `/studio/tenants/${encodeURIComponent(tenantId)}/signing-key`, undefined, tenantHeaders(tenantId, authContext)),
@@ -532,6 +537,25 @@ export function studioErrorMessage(error: unknown): string {
     if (typeof reason === "string" && reason.trim() !== "") return `${error.message}: ${reason}`;
   }
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Predicate: whether a deployment secret key is a `secret://` reference rather than a launcher variable name, so the
+ * client routes it in the body or query (a reference contains "/"). Fabric validates the key; this only routes.
+ */
+export function isSecretReference(key: string): boolean {
+  return key.startsWith("secret://");
+}
+
+/**
+ * Response guard for deployment secret keys, the grammar Fabric stores them in (unfurl-deploy-emitter `SecretRequest` and
+ * `SecretReference`): a launcher variable name, or `secret://<tenant>/<path>` with 1 to 16 path segments, at most 255
+ * characters, each segment a letter or digit followed by letters, digits, ".", "_" or "-".
+ */
+export function isDeploymentSecretKey(key: string): boolean {
+  if (/^[A-Z_][A-Z0-9_]{0,127}$/.test(key)) return true;
+  const segment = "[A-Za-z0-9][A-Za-z0-9._-]*";
+  return key.length <= 255 && new RegExp(`^secret://${segment}(?:/${segment}){1,16}$`).test(key);
 }
 
 /**

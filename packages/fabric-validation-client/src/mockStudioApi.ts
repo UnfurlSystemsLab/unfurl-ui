@@ -766,15 +766,18 @@ export function createMockStudioApiFetch(fixtures: MockStudioApiFixtures = {}): 
     if (path.startsWith(`${environmentsPath}/`) && (method === "PUT" || method === "DELETE")) {
       const name = decodeURIComponent(path.slice(environmentsPath.length + 1));
       const stored = environments.find(environment => environment.name === name);
-      const body = method === "PUT" ? JSON.parse(String(init?.body ?? "{}")) as { expectedRevision: number; target: StudioDeploymentEnvironment["target"]; bindings: StudioDeploymentEnvironment["bindings"] } : undefined;
+      const body = method === "PUT" ? JSON.parse(String(init?.body ?? "{}")) as { expectedRevision: number; target: StudioDeploymentEnvironment["target"];
+        bindings: StudioDeploymentEnvironment["bindings"]; secretStore?: StudioDeploymentEnvironment["secretStore"] } : undefined;
       const expected = body ? body.expectedRevision : Number(url.searchParams.get("expectedRevision"));
       if ((stored?.revision ?? 0) !== expected) {
         return failed(409, { code: "ENVIRONMENT_REVISION_CONFLICT", error: `environment ${name} is at revision ${stored?.revision ?? 0}`, currentRevision: stored?.revision ?? 0 });
       }
       environments = environments.filter(environment => environment.name !== name);
       if (!body) return { ok: true, status: 204, statusText: "No Content", json: async () => undefined };
+      // As Fabric: the secret store is kept and hashed only when the environment names one.
       const saved: StudioDeploymentEnvironment = { name, revision: expected + 1, updatedAt: "2026-11-26T00:00:00Z",
-        contentSha256: fixtureContentHash(JSON.stringify({ target: body.target, bindings: body.bindings })), target: body.target, bindings: body.bindings };
+        contentSha256: fixtureContentHash(JSON.stringify({ target: body.target, bindings: body.bindings, ...(body.secretStore ? { secretStore: body.secretStore } : {}) })),
+        target: body.target, bindings: body.bindings, ...(body.secretStore ? { secretStore: body.secretStore } : {}) };
       environments = [...environments, saved].sort((left, right) => left.name.localeCompare(right.name));
       return ok(saved);
     }

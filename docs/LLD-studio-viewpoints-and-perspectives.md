@@ -103,7 +103,7 @@ the DCP schema carries them (DCP HLD-C2 §I.1).
 | Supported shapes per component | `componentShapeProfile` on catalog entries | P1 |
 | Deployment target (for example `local` → `local-compose`, `k8s-dev` → `k8s`) | deployment policy; emit target | P1 for the chosen target |
 | Deployment environment: the tenant's environments, one chosen for the emit plan, and their editor (§5.5) | `GET/PUT/DELETE .../deployment-environments` (LLD-fabric-studio-api, *Deployment Environments*) | P2d |
-| Emit plan preview: target kind, emitted artifacts with their **preview hashes**, and **secret requests by name, bound component and store hint only, never a value** (for example `UNFURL_FOUNDRY_CREDENTIAL_KEY`, bound to `foundry`, store hint `local-compose-env`), or Fabric's absent reason | `GET .../sessions/{id}/emit-plan?environment` (`StudioEmitPlanPreview`), from `EmitManifest` and `SecretRequest` (HLD-E §3, §5.3) | P2d |
+| Emit plan preview: target kind, emitted artifacts with their **preview hashes**, and **secret requests by reference, bound component and delivery only, never a value** (for example `UNFURL_FOUNDRY_CREDENTIAL_KEY`, a launcher variable for `foundry`, or `secret://<tenant>/providers/gemini`, a file at its `targetPath` in Foundry's secret mount; unfurl-deploy-emitter HLD-E3 §5), or Fabric's absent reason | `GET .../sessions/{id}/emit-plan?environment` (`StudioEmitPlanPreview`), from `EmitManifest` and `SecretRequest` (HLD-E §3, §5.3) | P2d |
 | Named volumes, published ports, `substrateProfileMode` (`STRICT` vs `LEGACY_OPEN_WORLD`) | emit plan preview, once `EmitManifest` declares them (HLD-E §3 gap) | P2, after that emitter change |
 | Contract transport kind (`in_process`, `http_json`, `grpc`) | DCP HLD-C2 §B `transport`, from the current compile record through `views/topology`, as a fact on the provider | P2b |
 | Runtime bindings as facts on each provider node: capability, deployment kind, base URL, enabled or disabled | the emit plan's `runtimeBindings[]` (DCP HLD-C2 §C), generated for the chosen environment | P2d |
@@ -195,7 +195,7 @@ an assembly. It is tenant-level curation:
 | | | the verification result while current (§4.3 rule 6) | P2a |
 | | | Fabric's `overlays/security`: each node's `integration_ports.authentication` and `authorization` (DCP HLD-C2 A.9), labelled "enforced" when a node in the composition provides `identity-context` and "trusted network" otherwise, with the decision owner and permission prefixes; Fabric's "Identity" finding | P2c |
 | | | structured trust rejections (empty in session mode until named trust policies are applied: LLD-fabric-studio-api, *Gap: a session's trust policy is not applied*) | after that gap |
-| | | Fabric's "Identity in the needs" finding (whether the session's need requires `identity-context`); the emit plan's secret requests by name, bound component and store hint | P2d |
+| | | Fabric's "Identity in the needs" finding (whether the session's need requires `identity-context`); the emit plan's secret requests by reference, bound component and delivery | P2d |
 | **Performance & Load** | Performance & Scalability | Fabric's `overlays/performance`: each child contract's `expectations.timeout_ms` on its provider node, from the current compile only (DCP HLD-C2 §B) | P2c |
 | | | "runtime timeout N ms" on each provider node, the `runtime_policy.timeout_ms` the emit plan's bindings set (DCP HLD-C2 §C) | P2d |
 | | | throughput, latency and resource envelopes | P3 |
@@ -430,7 +430,13 @@ that opens the editor. The editor lists the environments, creates, edits and del
 - **Identity:** off by default; when on, issuer, audiences by service, the tenant, roles and permissions claims, and the
   token endpoint, verification keys, client credentials and per-service credentials references;
 - **Hosted components:** configuration entries; **Documentation:** default visibility, the visibility file's text and
-  the observation intervals; **Disabled bindings.**
+  the observation intervals; **Disabled bindings;**
+- **Secret store** (unfurl-deploy-emitter HLD-E3): off by default, and then no `secretStore` is sent. When on: the store
+  kind (`unfurl-managed`), the access mode (`files`) and the component secrets, one `<component id>=secret://<tenant>/<path>`
+  per line, sent grouped by component. The component id is the binding plan's, as the Emit Plan card's secret requests
+  name it (for Foundry its coordinate, not the Compose service name). Fabric accepts only `unfurl-managed` with `files` on `local-compose` in HLD-E3's
+  first slice; it names any other kind or mode as `SECRET_STORE_UNSUPPORTED` at `secretStore.kind` or `.mode`, and each
+  reference problem at `secretStore.componentSecrets.<component id>`.
 
 The form holds references only. Studio checks nothing itself: Fabric checks each save, and its problems are shown next
 to the field their path names. A save against an older revision is Fabric's `409 ENVIRONMENT_REVISION_CONFLICT`, shown
@@ -438,7 +444,10 @@ as a conflict with the current revision and a reload action, never retried. A de
 same way.
 
 The **Emit Plan** card shows the current answer for the chosen environment: target kind, artifacts with "preview hash",
-the secret requests by name, bound component and store hint, and the bindings' count, or Fabric's code and message.
+the secret requests by reference, bound component and delivery (a launcher variable, or a file at its target path), and
+the bindings' count, or Fabric's code and message. **Configure deployment secrets** (local-compose only) lists the same
+requests, one write-only field each, keyed by the reference: a variable name travels in the route's path, a
+`secret://` reference in the save body or the delete query, because it contains `/`.
 With no environment chosen it says so. An out-of-date answer names why (§4.3 rule 6) and shows no values.
 
 ### 5.6 Depth in the 2D and Table renderers

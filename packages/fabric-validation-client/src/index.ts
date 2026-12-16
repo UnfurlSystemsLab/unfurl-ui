@@ -925,8 +925,24 @@ export type StudioDeploymentBindings = {
 };
 
 /**
+ * Where an environment's deployment secrets are kept and how its components receive them (unfurl-deploy-emitter HLD-E3,
+ * LLD-fabric-studio-api "Secret stores"). Fabric accepts kind `unfurl-managed` (Studio's own encrypted store) with mode
+ * `files` on `local-compose` only; every other kind or mode is designed but refused on save, never accepted and ignored.
+ * `componentSecrets` maps a component id of the binding plan to the `secret://<tenant>/<path>` references delivered to it
+ * as files. References only, never values.
+ */
+export type StudioDeploymentSecretStore = {
+  readonly kind: string;
+  readonly mode: string;
+  readonly settings: Readonly<Record<string, string>>;
+  readonly bootstrapCredentialRef?: string;
+  readonly componentSecrets: Readonly<Record<string, readonly string[]>>;
+};
+
+/**
  * A tenant's deployment environment. `revision` grows by one with each save and is for concurrent editing only (a
- * re-created environment starts at 1 again); `contentSha256` is Fabric's hash of its target and bindings.
+ * re-created environment starts at 1 again); `contentSha256` is Fabric's hash of its target, bindings and, when it has
+ * one, secret store.
  */
 export type StudioDeploymentEnvironment = {
   readonly name: string;
@@ -935,6 +951,8 @@ export type StudioDeploymentEnvironment = {
   readonly contentSha256: string;
   readonly target: StudioDeploymentTarget;
   readonly bindings: StudioDeploymentBindings;
+  /** Absent: no component secret lists; on local-compose the launcher's own variables still come from Studio's store. */
+  readonly secretStore?: StudioDeploymentSecretStore;
 };
 
 /** `PUT .../deployment-environments/{name}`: 0 creates, the stored revision replaces. */
@@ -944,6 +962,7 @@ export type SaveDeploymentEnvironmentRequest = {
   readonly expectedRevision: number;
   readonly target: StudioDeploymentTarget;
   readonly bindings: StudioDeploymentBindings;
+  readonly secretStore?: StudioDeploymentSecretStore;
 };
 
 /** `DELETE .../deployment-environments/{name}?expectedRevision`. */
@@ -969,8 +988,18 @@ export type EmitPlanRequest = {
 /** One emitted artifact, with this preview run's hash. */
 export type EmitPlanArtifact = { readonly path: string; readonly kind: string; readonly sha256: string };
 
-/** One secret the deployment needs, by name only: never a value. */
-export type EmitPlanSecretRequest = { readonly name: string; readonly boundComponentId: string; readonly targetStoreHint: string };
+/**
+ * One secret the deployment needs, by reference only: never a value (unfurl-deploy-emitter HLD-E3 §5). `ENV` is a launcher
+ * variable named by `reference`; `FILE` is a `secret://<tenant>/<path>` reference delivered to `boundComponentId` as a
+ * read-only file at `targetPath`, inside its secret mount `mountPath`.
+ */
+export type EmitPlanSecretRequest = {
+  readonly reference: string;
+  readonly form: "ENV" | "FILE";
+  readonly boundComponentId: string;
+  readonly mountPath?: string;
+  readonly targetPath?: string;
+};
 
 /** One generated runtime binding, by reference names only. */
 export type EmitPlanBinding = {
@@ -1212,7 +1241,10 @@ export type StudioSigningKeyStatus = {
   readonly trustManagedByOperator?: boolean;
 };
 
-/** Secret metadata uses opaque revisions, never hashes/fingerprints derived from secret values. */
+/**
+ * Secret metadata uses opaque revisions, never hashes/fingerprints derived from secret values. `configuredNames` holds
+ * each configured key: a launcher variable name or a `secret://<tenant>/<path>` reference.
+ */
 export type StudioDeploymentSecretStatus = { readonly revision: string; readonly configuredNames: readonly string[] };
 
 export interface StudioFabricClient {
@@ -1235,9 +1267,12 @@ export interface StudioFabricClient {
   readonly deploySession?: (request: { tenantId: string; assemblyId: string; sessionId: string; environment: string; operationId: string; contractHash: string; environmentHash: string; deploymentPolicy?: DeploymentPolicyDraft }) => Promise<StudioDeploymentOperation>;
   /** Availability metadata only; secret values never return through Studio HTTP. */
   readonly getDeploymentSecrets?: (request: { readonly tenantId: string; readonly environment: string }) => Promise<StudioDeploymentSecretStatus>;
-  /** Write-only scoped provisioning; callers must not persist, log or render the value. */
+  /**
+   * Write-only scoped provisioning; callers must not persist, log or render the value. `name` is the key: a launcher
+   * variable name or a `secret://<tenant>/<path>` reference.
+   */
   readonly saveDeploymentSecret?: (request: { readonly tenantId: string; readonly environment: string; readonly name: string; readonly expectedRevision: string; readonly value: string }) => Promise<StudioDeploymentSecretStatus>;
-  /** Explicit revision-checked removal of a runtime value. */
+  /** Explicit revision-checked removal of a runtime value, by the same key as {@link StudioFabricClient.saveDeploymentSecret}. */
   readonly removeDeploymentSecret?: (request: { readonly tenantId: string; readonly environment: string; readonly name: string; readonly expectedRevision: string }) => Promise<StudioDeploymentSecretStatus>;
   /** Queries the addressed tenant's public signing setup. */
   readonly getSigningKey?: (request: { readonly tenantId: string }) => Promise<StudioSigningKeyStatus>;

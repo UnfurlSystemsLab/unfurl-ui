@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { studioErrorMessage, type StudioDeploymentSecretStatus, type StudioFabricClient } from "@unfurl/fabric-validation-client";
+import { isDeploymentSecretKey, studioErrorMessage, type EmitPlanSecretRequest, type StudioDeploymentSecretStatus,
+  type StudioFabricClient } from "@unfurl/fabric-validation-client";
+import { secretDelivery } from "./overlays.js";
 
 type SecretClient = Pick<StudioFabricClient, "getDeploymentSecrets" | "saveDeploymentSecret" | "removeDeploymentSecret">;
-type Request = { readonly name: string; readonly boundComponentId: string; readonly targetStoreHint: string };
+type Request = EmitPlanSecretRequest;
 
-/** Adapter: displays only requested names and write-only password fields; scope identity remounts all secret inputs. */
+/**
+ * Adapter: displays only the requested keys (a launcher variable name or a `secret://` reference, HLD-E3 §5) and write-only
+ * password fields; scope identity remounts all secret inputs. On local-compose every request is served by Studio's store
+ * (the only store Fabric accepts there in HLD-E3's first slice); other targets keep their secrets in their own store.
+ */
 export function DeploymentSecretCard(props: { readonly client: SecretClient; readonly tenantId: string; readonly environment: string;
   readonly requests: readonly Request[]; readonly targetKind: string }) {
   if (props.requests.length === 0) return null;
   if (props.targetKind !== "local-compose") return <p>Deployment secrets for this target are managed by its operator.</p>;
-  return <SecretEditor {...props} key={JSON.stringify([props.tenantId, props.environment, props.requests.map(request => request.name).sort()])} />;
+  return <SecretEditor {...props} key={JSON.stringify([props.tenantId, props.environment, props.requests.map(request => request.reference).sort()])} />;
 }
 
 /** Scoped Facade: reads availability, revision-checks writes, and discards late responses without retaining plaintext. */
@@ -51,17 +57,16 @@ function SecretEditor({ client, tenantId, environment, requests }: { readonly cl
     } finally { if (asked === epoch.current) setBusy(false); }
   }
 
-  const unique = [...new Map(requests.map(request => [request.name, request])).values()];
+  const unique = [...new Map(requests.map(request => [request.reference, request])).values()];
   return <section className="inspector-card" aria-label="Configure deployment secrets">
     <h3>Configure deployment secrets</h3>
     <p>Values are stored encrypted on Fabric for this tenant and environment. They are never displayed or included in contracts or previews. Saving does not start or restart a deployment.</p>
     <p>For an existing installation, supply its existing encryption key.</p>
     {busy && <p role="status">Updating secret settings…</p>}
     {error && <p className="studio-error" role="alert">{error}</p>}
-    {unique.map(request => request.targetStoreHint === "local-compose-env"
-      ? <SecretInput key={`${request.name}:${reload}`} request={request} configured={status ? status.configuredNames.includes(request.name) : undefined}
-          disabled={busy || !status} onSave={value => change(request.name, value)} onRemove={() => change(request.name)} />
-      : <p key={request.name}>{request.name}: configure through the {request.targetStoreHint} operator store.</p>)}
+    {unique.map(request => <SecretInput key={`${request.reference}:${reload}`} request={request}
+      configured={status ? status.configuredNames.includes(request.reference) : undefined}
+      disabled={busy || !status} onSave={value => change(request.reference, value)} onRemove={() => change(request.reference)} />)}
     <button type="button" disabled={busy} onClick={() => setReload(value => value + 1)}>Refresh secret status</button>
     <p>Deploy to environment uses these saved values for this tenant and environment. Saving does not start or restart the workload.</p>
   </section>;
@@ -72,7 +77,7 @@ function checkedStatus(value: unknown): StudioDeploymentSecretStatus {
   if (value === null || typeof value !== "object") throw new Error("Fabric returned invalid deployment secret metadata.");
   const status = value as Partial<StudioDeploymentSecretStatus>;
   if (typeof status.revision !== "string" || !Array.isArray(status.configuredNames)
-      || !status.configuredNames.every(name => typeof name === "string" && /^[A-Z_][A-Z0-9_]{0,127}$/.test(name)))
+      || !status.configuredNames.every(name => typeof name === "string" && isDeploymentSecretKey(name)))
     throw new Error("Fabric returned invalid deployment secret metadata.");
   return { revision: status.revision, configuredNames: [...status.configuredNames] };
 }
@@ -83,9 +88,10 @@ function SecretInput({ request, configured, disabled, onSave, onRemove }: { read
   const [value, setValue] = useState("");
   return <form autoComplete="off" onSubmit={event => { event.preventDefault(); if (disabled || value.length === 0) return;
     const submitted = value; setValue(""); void onSave(submitted); }}>
-    <label><code style={{ overflowWrap: "anywhere" }}>{request.name}</code>
-      <input type="password" autoComplete="new-password" aria-label={`Value for ${request.name}`} value={value}
+    <label><code style={{ overflowWrap: "anywhere" }}>{request.reference}</code>
+      <input type="password" autoComplete="new-password" aria-label={`Value for ${request.reference}`} value={value}
         disabled={disabled} maxLength={16384} onChange={event => setValue(event.target.value)} /></label>
+    <p><small>{secretDelivery(request)}</small></p>
     <p>{configured === undefined ? "Status unavailable" : configured ? "Configured — value hidden" : "Not configured"}</p>
     <button type="submit" disabled={disabled || value.length === 0}>Save value</button>
     <button type="button" disabled={disabled || !configured} onClick={() => void onRemove()}>Remove value</button>
