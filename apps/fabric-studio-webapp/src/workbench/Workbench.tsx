@@ -2,6 +2,7 @@ import { PublishedAssemblyPicker } from "./PublishedAssemblyPicker.js";
 import { SigningKeyCard } from "./SigningKeyCard.js";
 import { DeploymentSecretCard } from "./DeploymentSecretCard.js";
 import { FunctionalTestCard } from "./FunctionalTestCard.js";
+import { BoundConfigurationDownload, ConfigurationExportCard } from "./ConfigurationExports.js";
 import { DeploymentExecutionCard } from "./DeploymentExecutionCard.js";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import {
@@ -722,6 +723,8 @@ function TopologySections({ composition, ready }: { readonly composition: Workbe
       {data.environment && <FunctionalTestCard key={`tests/${composition.tenantId}/${data.environment}`}
         client={composition.secretClient} tenantId={composition.tenantId} environment={data.environment}
         environmentHash={data.environments?.find(item => item.name === data.environment)?.contentSha256} />}
+      {data.environment && <ConfigurationExportCard key={`configuration/${composition.tenantId}/${data.environment}`}
+        client={composition.secretClient} tenantId={composition.tenantId} environment={data.environment} />}
       {data.environment && currentEmitPlan(data)?.available && <DeploymentSecretCard client={composition.secretClient}
         tenantId={composition.tenantId} environment={data.environment} requests={currentEmitPlan(data)!.requiredSecrets}
         targetKind={currentEmitPlan(data)!.targetKind ?? ""} />}
@@ -820,6 +823,8 @@ function CompilePanel({ composition, client, tenantId, onClose, onSnapshotLayout
           {current.warnings.length > 0 && <ul>{current.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
           <DiagnosticArtifactsPanel artifacts={[current.contractArtifact, current.substrateProfileArtifact,
             ...(current.signedContractArtifact ? [current.signedContractArtifact] : []), ...(current.diagnosticArtifacts ?? [])]} />
+          <BoundConfigurationDownload client={composition.secretClient} tenantId={tenantId}
+            options={data.environments?.find(item => item.name === data.environment)?.target.options} />
           {audit && <section aria-label="Decision audit"><h3>Decision audit</h3><ul>{audit.map(line => <li key={line}>{line}</li>)}</ul></section>}
         </>
       )}

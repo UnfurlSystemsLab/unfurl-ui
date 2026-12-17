@@ -10,6 +10,8 @@ export type FetchResponseLike = {
   readonly status: number;
   readonly statusText: string;
   readonly json: () => Promise<unknown>;
+  /** The body's bytes, for a binary download ({@link HttpTransport.requestBytes}); absent where a host cannot read them. */
+  readonly arrayBuffer?: () => Promise<ArrayBuffer>;
 };
 
 /** Port: the request shape a client sends; a subset of the Fetch API's `fetch` (string headers and body, abort signal). */
@@ -70,7 +72,7 @@ export type HttpTransportOptions = {
   readonly createError?: HttpApiErrorFactory;
 };
 
-/** A configured transport: the normalized base URL, and one JSON request at a time. */
+/** A configured transport: the normalized base URL, one JSON request at a time, and binary downloads. */
 export type HttpTransport = {
   /** The base URL without its trailing `/`, for clients that build a URL they hand to something else (an event stream). */
   readonly baseUrl: string;
@@ -79,6 +81,11 @@ export type HttpTransport = {
    * body; a 204 answer resolves to undefined.
    */
   readonly request: <T>(method: HttpMethod, path: string, body?: unknown, headers?: Record<string, string>) => Promise<T>;
+  /**
+   * Adapter: one `GET` of a binary body (a ZIP download) through the same decorators, so the bearer token travels exactly
+   * when the host supplies one. A non-2xx answer throws as {@link request} does.
+   */
+  readonly requestBytes: (path: string, headers?: Record<string, string>) => Promise<Uint8Array>;
 };
 
 /**
@@ -101,7 +108,9 @@ export function createHttpTransport(options: HttpTransportOptions): HttpTranspor
   return {
     baseUrl,
     request: <T>(method: HttpMethod, path: string, body?: unknown, headers?: Record<string, string>) =>
-      requestJson<T>(guardedFetch, baseUrl, options.serviceName, createError, method, path, body, headers)
+      requestJson<T>(guardedFetch, baseUrl, options.serviceName, createError, method, path, body, headers),
+    requestBytes: (path: string, headers?: Record<string, string>) =>
+      requestBinary(guardedFetch, baseUrl, options.serviceName, createError, path, headers)
   };
 }
 
@@ -123,7 +132,8 @@ export function createBearerFetch(fetchImpl: FetchLike, getAccessToken?: AccessT
 
 /**
  * Decorator: wraps the fetch implementation with an AbortController and a Promise race, so transports that honor abort and
- * transports that merely stall both release the UI. The body read (`json()`) is bounded again by the same timeout.
+ * transports that merely stall both release the UI. The body read (`json()`, or `arrayBuffer()` when the response has
+ * one) is bounded again by the same timeout.
  * `undefined` returns the fetch unchanged.
  */
 export function createTimeoutFetch(fetchImpl: FetchLike, timeoutMs: number | undefined, serviceName: string): FetchLike {
@@ -143,16 +153,16 @@ export function createTimeoutFetch(fetchImpl: FetchLike, timeoutMs: number | und
     });
     try {
       const response = await Promise.race([fetchPromise, timeoutPromise]);
+      const bodyTimeout = `${serviceName} response body timed out after ${timeoutMs} ms: ${init?.method ?? "GET"} ${input}`;
+      const readBytes = response.arrayBuffer;
       return {
         ok: response.ok,
         status: response.status,
         statusText: response.statusText,
-        json: () => withTimeout(
-          response.json(),
-          timeoutMs,
-          `${serviceName} response body timed out after ${timeoutMs} ms: ${init?.method ?? "GET"} ${input}`,
-          error => controller.abort(error)
-        )
+        json: () => withTimeout(response.json(), timeoutMs, bodyTimeout, error => controller.abort(error)),
+        ...(readBytes ? {
+          arrayBuffer: () => withTimeout(readBytes.call(response), timeoutMs, bodyTimeout, error => controller.abort(error))
+        } : {})
       };
     } finally {
       if (timeoutId !== undefined) {
@@ -232,6 +242,32 @@ async function withTimeout<T>(
       clearTimeout(timeoutId);
     }
   }
+}
+
+/**
+ * Adapter: one binary download. It sends no `Content-Type`, since there is no body; a non-2xx answer throws the client's
+ * error with the parsed JSON body, as {@link requestJson} does; a response that cannot give its bytes is refused.
+ */
+async function requestBinary(
+  fetchImpl: FetchLike,
+  baseUrl: string,
+  serviceName: string,
+  createError: HttpApiErrorFactory,
+  path: string,
+  headers?: Record<string, string>
+): Promise<Uint8Array> {
+  const response = await fetchImpl(`${baseUrl}${path}`, { method: "GET", headers: { ...(headers ?? {}) } });
+  if (!response.ok) {
+    let errorBody: unknown;
+    try {
+      errorBody = await response.json();
+    } catch {
+      errorBody = undefined; // No JSON body: the status alone describes the failure.
+    }
+    throw createError(`${serviceName} failed: GET ${path} HTTP ${response.status} ${response.statusText}`, response.status, errorBody);
+  }
+  if (!response.arrayBuffer) throw new Error(`${serviceName} cannot read binary responses`);
+  return new Uint8Array(await response.arrayBuffer());
 }
 
 /**

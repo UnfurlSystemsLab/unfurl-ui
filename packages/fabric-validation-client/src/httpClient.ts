@@ -1,5 +1,6 @@
 import type {
   StudioDeploymentOperation,
+  StudioConfigurationExportRecord,
   StudioDeploymentTargetDescriptor,
   PublishedAssembly,
   ReleaseOrigin,
@@ -412,6 +413,16 @@ export function createHttpStudioFabricClient(options: HttpStudioFabricClientOpti
       `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/functional-tests/${encodeURIComponent(operationId)}/cancel`, {}, tenantHeaders(tenantId, authContext)),
     deploymentHistory: async ({ tenantId, environment }) => transport.request<readonly StudioDeploymentOperation[]>("GET",
       `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/deployments`, undefined, tenantHeaders(tenantId, authContext)),
+    startConfigurationExport: async ({ tenantId, environment, deploymentId, operationId }) => transport.request<StudioDeploymentOperation>("POST",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/deployment-environments/${encodeURIComponent(environment)}/deployments/${encodeURIComponent(deploymentId)}/configuration-exports`,
+      { operationId }, tenantHeaders(tenantId, authContext)),
+    listConfigurationExports: async ({ tenantId }) => transport.request<readonly StudioConfigurationExportRecord[]>("GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/configuration-exports`, undefined, tenantHeaders(tenantId, authContext)),
+    configurationExport: async ({ tenantId, reference }) => transport.request<StudioConfigurationExportRecord>("GET",
+      `/studio/tenants/${encodeURIComponent(tenantId)}/configuration-exports/${encodeURIComponent(reference)}`, undefined, tenantHeaders(tenantId, authContext)),
+    // A plain link could not carry the bearer token, so the ZIP is fetched as bytes through the same transport.
+    downloadConfigurationExport: async ({ tenantId, reference }) => transport.requestBytes(
+      `/studio/tenants/${encodeURIComponent(tenantId)}/configuration-exports/${encodeURIComponent(reference)}/content`, tenantHeaders(tenantId, authContext)),
     deploySession: async ({ tenantId, assemblyId, sessionId, ...body }) => transport.request<StudioDeploymentOperation>("POST",
       `/studio/tenants/${encodeURIComponent(tenantId)}/assemblies/${encodeURIComponent(assemblyId)}/sessions/${encodeURIComponent(sessionId)}/deployments`, body, tenantHeaders(tenantId, authContext)),
     getDeploymentSecrets: async ({ tenantId, environment }) => transport.request<StudioDeploymentSecretStatus>("GET",

@@ -101,6 +101,33 @@ describe("createHttpTransport", () => {
     await assert.rejects(transport.request("GET", "/x"), /Svc API timed out after 5 ms: GET https:\/\/svc.test\/x/);
     assert.equal(calls, 0);
   });
+
+  it("downloads bytes with the bearer token when the host supplies one, and without it when it does not", async () => {
+    const zip = new Uint8Array([0x50, 0x4b, 3, 4]);
+    const binary: FetchResponseLike = { ...answer(200, "OK", new Error("not JSON")), arrayBuffer: async () => zip.slice().buffer };
+    const withIdentity = recordingFetch(binary);
+    const secured = createHttpTransport({ baseUrl: "https://svc.test", fetch: withIdentity.fetch, getAccessToken: async () => "token-1",
+      defaultRequestTimeoutMs: 1000, serviceName: "Svc API" });
+    assert.deepEqual(await secured.requestBytes("/files/a.zip", { "X-Tenant": "t1" }), zip);
+    assert.equal(withIdentity.sent[0]?.init?.method, "GET");
+    assert.deepEqual(withIdentity.sent[0]?.init?.headers, { "X-Tenant": "t1", Authorization: "Bearer token-1" });
+
+    const trusted = recordingFetch(binary);
+    const open = createHttpTransport({ baseUrl: "https://svc.test", fetch: trusted.fetch, defaultRequestTimeoutMs: 1000, serviceName: "Svc API" });
+    assert.deepEqual(await open.requestBytes("/files/a.zip"), zip);
+    assert.deepEqual(trusted.sent[0]?.init?.headers, {});
+  });
+
+  it("refuses a failed download as a typed error, and a response that cannot give its bytes", async () => {
+    const envelope = { code: "NOT_FOUND", message: "no such file" };
+    const failing = createHttpTransport({ baseUrl: "https://svc.test", fetch: recordingFetch(answer(404, "Not Found", envelope)).fetch,
+      defaultRequestTimeoutMs: 1000, serviceName: "Svc API" });
+    await assert.rejects(failing.requestBytes("/files/a.zip"), (error: unknown) => error instanceof HttpApiError && error.status === 404
+      && error.message === "Svc API failed: GET /files/a.zip HTTP 404 Not Found" && (error.body as typeof envelope).code === "NOT_FOUND");
+    const textOnly = createHttpTransport({ baseUrl: "https://svc.test", fetch: recordingFetch(answer(200, "OK", {})).fetch,
+      defaultRequestTimeoutMs: 1000, serviceName: "Svc API" });
+    await assert.rejects(textOnly.requestBytes("/files/a.zip"), /Svc API cannot read binary responses/);
+  });
 });
 
 describe("createBearerFetch", () => {
@@ -139,6 +166,15 @@ describe("createTimeoutFetch", () => {
     const opened: FetchLike = async () => ({ ok: true, status: 200, statusText: "OK", json: () => new Promise(() => undefined) });
     const response = await createTimeoutFetch(opened, 5, "Svc API")("https://svc.test/x");
     await assert.rejects(response.json(), /Svc API response body timed out after 5 ms: GET https:\/\/svc.test\/x/);
+  });
+
+  it("bounds a binary body read the same way, and adds no reader the response lacks", async () => {
+    const opened: FetchLike = async () => ({ ok: true, status: 200, statusText: "OK", json: async () => ({}),
+      arrayBuffer: () => new Promise(() => undefined) });
+    const response = await createTimeoutFetch(opened, 5, "Svc API")("https://svc.test/x");
+    await assert.rejects(response.arrayBuffer!(), /Svc API response body timed out after 5 ms: GET https:\/\/svc.test\/x/);
+    const plain: FetchLike = async () => ({ ok: true, status: 200, statusText: "OK", json: async () => ({}) });
+    assert.equal((await createTimeoutFetch(plain, 5, "Svc API")("https://svc.test/x")).arrayBuffer, undefined);
   });
 
   it("returns the fetch unchanged when disabled", () => {

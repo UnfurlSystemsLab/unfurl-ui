@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { studioErrorMessage, type EmitPlanResponse, type StudioDeploymentOperation, type StudioFabricClient, type DeploymentPolicyDraft } from "@unfurl/fabric-validation-client";
+import { SeedStateList, isSeedObservation } from "./ConfigurationExports.js";
 
 type Client = Pick<StudioFabricClient, "deploymentCapabilities" | "deploymentHistory" | "deploySession" | "deploymentAction" | "reconcileDeployment">;
 
@@ -119,9 +120,11 @@ export function DeploymentExecutionCard({ client, tenantId, assemblyId, plan, po
     </fieldset>}
     {operations.length > 0 && <ul aria-label="Deployment operations">{operations.map(operation => <li key={operation.id}>
       <strong>{operation.action ?? "APPLY"} {operation.status}</strong>: {operation.message}<br />Contract {operation.contractHash.slice(0, 12)}
-      {operation.observations && Object.keys(operation.observations).length > 0 && <ul aria-label="Startup observations">
-        {Object.entries(operation.observations).map(([resource, state]) => <li key={resource}>{resource}: {state}</li>)}
+      {operation.observations && Object.keys(operation.observations).some(key => !isSeedObservation(key)) && <ul aria-label="Startup observations">
+        {Object.entries(operation.observations).filter(([resource]) => !isSeedObservation(resource))
+          .map(([resource, state]) => <li key={resource}>{resource}: {state}</li>)}
       </ul>}
+      <SeedStateList observations={operation.observations} />
     </li>)}</ul>}
   </section>;
 }

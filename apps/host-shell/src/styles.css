@@ -367,6 +367,12 @@ th, td {
   font-weight: 700;
 }
 
+/* A visible condition that is not a failure, such as a seed not applied over live configuration. */
+.studio-warning {
+  color: #9a3412;
+  font-weight: 600;
+}
+
 .live-data-notice {
   border: 1px solid #fed7aa;
   border-radius: 6px;

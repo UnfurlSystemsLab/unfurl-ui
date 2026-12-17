@@ -1263,6 +1263,17 @@ export interface StudioFabricClient {
   readonly runFunctionalTests?: (request: { tenantId: string; environment: string; sourceDeploymentId: string; environmentHash: string; operationId: string; acknowledgeEffects: boolean; suite: FunctionalTestSuite }) => Promise<StudioDeploymentOperation>;
   readonly cancelFunctionalTests?: (request: { tenantId: string; environment: string; operationId: string }) => Promise<{ requested: boolean; message: string }>;
   readonly deploymentHistory?: (request: { tenantId: string; environment: string }) => Promise<readonly StudioDeploymentOperation[]>;
+  /**
+   * Starts the `CONFIGURATION_EXPORT` operation on the environment's current successful deployment (unfurl-fabric
+   * HLD-authored-configuration-export section 7); a retried `operationId` is the same operation.
+   */
+  readonly startConfigurationExport?: (request: { readonly tenantId: string; readonly environment: string; readonly deploymentId: string; readonly operationId: string }) => Promise<StudioDeploymentOperation>;
+  /** The tenant's stored configuration exports, newest first; read-only records. */
+  readonly listConfigurationExports?: (request: { readonly tenantId: string }) => Promise<readonly StudioConfigurationExportRecord[]>;
+  /** One stored export's record, by its `sha256:` reference. */
+  readonly configurationExport?: (request: { readonly tenantId: string; readonly reference: string }) => Promise<StudioConfigurationExportRecord>;
+  /** The stored export's ZIP, verified by Fabric before it is served; it carries the same identity headers as every route. */
+  readonly downloadConfigurationExport?: (request: { readonly tenantId: string; readonly reference: string }) => Promise<Uint8Array>;
   /** Starts actual apply against the exact compiled and environment snapshots supplied by the preview. */
   readonly deploySession?: (request: { tenantId: string; assemblyId: string; sessionId: string; environment: string; operationId: string; contractHash: string; environmentHash: string; deploymentPolicy?: DeploymentPolicyDraft }) => Promise<StudioDeploymentOperation>;
   /** Availability metadata only; secret values never return through Studio HTTP. */
@@ -1339,6 +1350,21 @@ export interface StudioFabricClient {
 /** Apply history is not observed runtime health; UNKNOWN requires inspection before retry. */
 export type StudioDeploymentOperation = { readonly workloadSha256?: string | null; readonly id: string; readonly environment: string; readonly contractHash: string;
   readonly environmentHash: string; readonly status: string; readonly message: string; readonly updatedAt: string; readonly observations?: Readonly<Record<string, string>>; readonly action?: string; readonly sourceDeploymentId?: string | null };
+
+/**
+ * Value Object: one component's outcome in a configuration export (LLD-fabric-studio-api, Authored configuration export):
+ * `INCLUDED` with its file count and bundle digest, `NOT_DECLARED`, or `FAILED` with Fabric's code and detail.
+ */
+export type StudioConfigurationExportComponent = { readonly claimUri: string; readonly claimVersion: string;
+  readonly state: "INCLUDED" | "NOT_DECLARED" | "FAILED"; readonly files: number; readonly bundleDigest?: string | null;
+  readonly code?: string | null; readonly detail?: string | null };
+
+/** Value Object: a stored configuration export, a fact of this Studio that an assembly snapshot never carries. */
+export type StudioConfigurationExportRecord = { readonly reference: string; readonly manifestSha256: string; readonly contractHash: string;
+  readonly source: { readonly environment: string; readonly deploymentId: string };
+  readonly components: readonly StudioConfigurationExportComponent[];
+  readonly notExportable: readonly { readonly claimUri: string; readonly claimVersion: string; readonly reason: string }[];
+  readonly createdAt: string };
 
 /** Target option fields are selected by kind and saved in the existing environment options map. */
 export type StudioDeploymentTargetDescriptor = { readonly kind: string; readonly version: string; readonly actions: readonly string[];

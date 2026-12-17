@@ -1188,6 +1188,41 @@ it("routes functional tests and cancellation to the selected environment", async
   assert.match(calls[1]!.input, /functional-tests\/run\/cancel$/);
 });
 
+/**
+ * Configuration export routes (LLD-fabric-studio-api, Authored configuration export): the start pins the deployment and
+ * operation; references are path-encoded; the ZIP comes back as bytes with the tenant and identity headers, in both
+ * identity paths, never as a plain link.
+ */
+it("routes configuration exports and downloads the ZIP with the tenant's identity headers", async () => {
+  const reference = `sha256:${"a".repeat(64)}`;
+  const zip = new Uint8Array([0x50, 0x4b, 3, 4]);
+  for (const authenticated of [false, true]) {
+    const seen: { url: string; method: string; body?: string | undefined; headers: Headers }[] = [];
+    const client = createHttpStudioFabricClient({ baseUrl: "http://fabric.test",
+      ...(authenticated ? { userId: "operator", tenantMemberships: ["tenant"], getAccessToken: async () => "access-token-1" } : {}),
+      fetch: async (url, init) => {
+        seen.push({ url: String(url), method: init?.method ?? "GET", body: init?.body, headers: new Headers(init?.headers) });
+        return String(url).endsWith("/content") ? new Response(zip) : new Response(JSON.stringify(String(url).endsWith("configuration-exports") ? [] : { id: "op" }));
+      } });
+    await client.startConfigurationExport!({ tenantId: "tenant", environment: "dev", deploymentId: "deployment-1", operationId: "op" });
+    assert.deepEqual(await client.listConfigurationExports!({ tenantId: "tenant" }), []);
+    await client.configurationExport!({ tenantId: "tenant", reference });
+    assert.deepEqual(await client.downloadConfigurationExport!({ tenantId: "tenant", reference }), zip);
+    assert.equal(seen[0]!.method, "POST");
+    assert.match(seen[0]!.url, /tenants\/tenant\/deployment-environments\/dev\/deployments\/deployment-1\/configuration-exports$/);
+    assert.deepEqual(JSON.parse(seen[0]!.body!), { operationId: "op" });
+    assert.match(seen[1]!.url, /tenants\/tenant\/configuration-exports$/);
+    assert.match(seen[2]!.url, /configuration-exports\/sha256%3Aa{64}$/);
+    assert.match(seen[3]!.url, /configuration-exports\/sha256%3Aa{64}\/content$/);
+    for (const request of seen) {
+      assert.equal(request.headers.get("X-Unfurl-Tenant"), "tenant");
+      assert.equal(request.headers.get("X-Unfurl-User"), authenticated ? "operator" : null);
+      assert.equal(request.headers.get("Authorization"), authenticated ? "Bearer access-token-1" : null);
+    }
+    assert.equal(seen[3]!.headers.get("Content-Type"), null);
+  }
+});
+
 /** Every functional endpoint must preserve identity/membership just like deployment, in both authenticated and trusted-network use. */
 it("authenticates all functional endpoints and explicit uncertainty recovery", async () => {
   for (const authenticated of [false, true]) {
