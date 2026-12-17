@@ -799,7 +799,9 @@ it, at any depth.
   - The choice is view state (`StudioViewState.collapsedGroups`, §6), saved per assembly. It is never sent in an
     intent, and it never changes what is composed. That is DCP's "level of detail is a view" (HLD-C2 A.15).
 - **Members not in the composition.** A member with `inComposition: false` is drawn dimmed and labelled *not used*,
-  with the reason: it is optional and nothing binds it.
+  with the reason: it is optional and nothing binds it. An optional nested group is drawn the same way until one of
+  its members enters, which brings the group in with its required members (Fabric Studio API LLD, *What a group
+  contributes*).
 - **No deployment facts.** A group has no shape, placement or emit facts of its own. Substrate & Topology draws its
   members' placements, never the group's.
 
