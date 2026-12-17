@@ -366,7 +366,7 @@ try {
       revision: secretSession.sceneRevision, environment: "local", environmentRevision: 1, environmentSha256: localEnvironment.contentSha256,
       provenance: { sourceRevision: secretRecord.revision, contractHash: secretRecord.contractHash, compiledAt: secretRecord.compiledAt },
       available: true, targetKind: "local-compose", artifacts: [], runtimeBindings: [], diagnosticArtifacts: [],
-      requiredSecrets: [{ name: secretName, boundComponentId: "foundry", targetStoreHint: "local-compose-env" }]
+      requiredSecrets: [{ reference: secretName, form: "ENV", boundComponentId: "foundry" }]
     } } });
   const secretPage = await browser.newPage();
   const secretPageErrors = [];
@@ -404,7 +404,8 @@ try {
     if (/\/deployment-environments\/local\/secrets(?:\/[^/]+)?$/.test(new URL(request.url()).pathname)) {
       if (request.method() === "PUT") {
         const body = JSON.parse(request.postData() ?? "{}");
-        secretWriteValidated = body.value === "synthetic-browser-secret" && body.expectedRevision === "";
+        secretWriteValidated = pathname.endsWith(`/secrets/${secretName}`)
+          && body.value === "synthetic-browser-secret" && body.expectedRevision === "";
         secretStatus = { revision: "saved", configuredNames: [secretName] };
       } else if (request.method() === "DELETE") secretStatus = { revision: "removed", configuredNames: [] };
       return route.fulfill({ json: secretStatus });
