@@ -564,11 +564,13 @@ type StudioViewState = {
   layout?: "ASSEMBLY" | "EXPLODED";          // 3D Flow only
   semanticZoomLevel: "PARENT_DCP" | "ASSEMBLY_DCP" | "CHILD_DCP";
   selectedSurface: string;
+  collapsedGroups: readonly string[];        // [proposed] groupIds drawn collapsed (*Extract a published assembly*)
 };
 ```
 
 `StudioLayoutState` (`packages/fabric-validation-client/src/index.ts:308`, mirrored by the Fabric `StudioLayoutState`
-record) gains `activeViewpoint`, `activeOverlays`, `colourOverlay`, `renderer` and `layout`.
+record) gains `activeViewpoint`, `activeOverlays`, `colourOverlay`, `renderer` and `layout`, and, with extraction,
+`collapsedGroups` [proposed].
 
 - `activeView` is kept for reading old layouts only. A layout that has `activeView` and no `activeViewpoint` is mapped
   with §5.4.
@@ -769,13 +771,88 @@ The redesign removes current behaviour that breaks engineering rule 2:
 ## Open published assembly as an editable draft
 The palette offers a tenant-approved published-release selector, a new destination assembly id and Create editable draft. It calls Fabric's verified fork route and changes workspace scope only after success. Show origin URI/version and the requirement to compile/sign again. Errors remain visible; no runtime agent/workflow configuration is imported. Existing add/remove operations extend the restored component inventory.
 
+## Extract a published assembly into the current draft [proposed]
+
+Design: ADR-003 D1 (`research/Docs/files/ADR-003-one-composition-and-deployment-model.md`), and Fabric
+`LLD-fabric-studio-api.md`, *Published assemblies: extract into the current draft*. This is built after Fabric's routes.
+Fabric owns every rule here: Studio draws what the projection and the group routes return, and sends intents.
+
+**Adding a release to the open draft.**
+- The published-release selector offers **Add to this draft** beside **Create editable draft**.
+- It calls Fabric's extraction route with the current revision, and shows the group only after success.
+- A refusal is shown in Fabric's words, with its fix. Studio never retries with a change the user did not choose:
+  - `COMPONENT_IDENTITY_AMBIGUOUS` offers the fixes Fabric names as explicit actions: remove the draft's component; or,
+    for an optional member, add the release with that member omitted.
+  - `RELEASE_NOT_GROUPABLE` offers **Create editable draft** instead.
+
+**A group on the canvas.** Fabric's projection gives each group as a node with `dcpType: GROUP`, with its members under
+it, at any depth.
+- **Every renderer draws it.**
+  - In 2D it is a group box (*2D assembly grouping*, below). The box's header shows the release name and version, and a
+    marker when the group differs from its release.
+  - In the hierarchy and the table it is a parent row.
+  - In 3D it is a parent with its members.
+- **Collapsed or expanded.**
+  - Collapsed, a group is one card showing its `exposes` and its boundary needs. Connections to its members are drawn
+    to the card.
+  - Expanded, it shows its members.
+  - The choice is view state (`StudioViewState.collapsedGroups`, §6), saved per assembly. It is never sent in an
+    intent, and it never changes what is composed. That is DCP's "level of detail is a view" (HLD-C2 A.15).
+- **Members not in the composition.** A member with `inComposition: false` is drawn dimmed and labelled *not used*,
+  with the reason: it is optional and nothing binds it.
+- **No deployment facts.** A group has no shape, placement or emit facts of its own. Substrate & Topology draws its
+  members' placements, never the group's.
+
+**The group inspector** shows the release's URI and version, `exposes`, the boundary needs, and three actions:
+- **Upgrade.** It lists the other approved releases of the same identity, newer and older, and calls the upgrade route.
+  It then shows Fabric's outcome for every local change (`KEPT`, `SUPERSEDED`, `MEMBER_REMOVED_BY_RELEASE`,
+  `NOW_REQUIRED`, `SELECTION_DROPPED`) in a report the user dismisses. The report is never shortened.
+- **Differences.** It shows the differences route: members replaced, omitted or drifted; selections changed or added;
+  and nested groups with their own differences.
+- **Remove group.** It sends `REMOVE_GROUP`, after a confirmation that names every component the group takes with it.
+
+**The member inspector** shows the member's group and whether it differs from the release.
+- **Replace**, for a required member, offers only entries of the member's identity. Fabric refuses the others.
+- For an optional member, **Replace** also offers other identities. The inspector then says that the member will be
+  omitted and the new component placed outside the group.
+- **Remove** is offered only for optional members.
+
+**Undo** follows visual-composition §25.
+- An extraction's reverse intent is `REMOVE_GROUP`.
+- An upgrade has no exact reverse intent, because upgrading back would not restore the local changes it dropped. Undo
+  rewinds to the prior validated revision.
+
+**Inventory filter.** Group nodes have no catalog entry. The draft inventory filter (visual-composition §24) keeps a
+group node when its `groupId` is one of the current draft's groups (`GET .../groups`).
+
+**Errors and fixtures.**
+- A malformed group response is a visible error, never a render exception.
+- Fixture mode supports configured group fixtures (extraction, upgrade outcomes, differences). It never claims to
+  verify real release signatures.
+- Browser runtime checks cover the routes' shapes.
+- `fabric-validation-client` mirrors the four group routes and their records, with tests (Fabric LLD, *Client Mirror*).
+
+**Tests** cover:
+- extraction into a draft that already has components;
+- each refusal's fix as an explicit action;
+- collapse and expand, saved per assembly and never sent in an intent;
+- groups three levels deep in 2D, the hierarchy, the table and 3D;
+- a dimmed member that is not in the composition;
+- the upgrade report with every outcome;
+- the differences view;
+- removing a group;
+- the inventory filter keeping group nodes;
+- fixture mode.
+
 ## 2D assembly grouping
 
 The graph 2D renderer packs each visible assembly parent and its visible descendants into a dotted rectangular group,
 with the parent's name in a header above its cards. Nested assemblies have nested boxes. Groups derive exclusively
 from the active model's parentId/CONTAINS relationships, never from names or inferred release provenance. Sibling
 groups do not overlap, and every node and edge remains selectable/present exactly once. Group borders are decorative
-and introduce no model elements or intents. Flat models retain the existing grid. Missing parents remain ungrouped;
+and introduce no model elements or intents. A published assembly extracted into the draft is one such parent [proposed]:
+Fabric's projection gives it as a `dcpType: GROUP` node, and its box carries the release header (*Extract a published
+assembly into the current draft*). Flat models retain the existing grid. Missing parents remain ungrouped;
 cycle protection prevents malformed relationships from duplicating nodes. The ownership-matrix view retains its
 matrix representation.
 

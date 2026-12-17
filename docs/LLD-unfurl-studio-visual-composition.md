@@ -1066,7 +1066,7 @@ View state is local or per-user:
 
 - camera position
 - component layout
-- grouping
+- grouping, and whether each extracted release group is collapsed or expanded
 - annotations
 - collapsed panels
 - selected inspector tab
@@ -1088,6 +1088,14 @@ and table display only CHILD nodes whose `catalogEntryId` is present in the
 current draft session inventory, while retaining the real parent and assembly
 DCP context. Empty drafts therefore render as an empty governed assembly even if
 the projection endpoint can also describe available catalog components.
+
+A group node (`dcpType: GROUP`) has no catalog entry. It is a published assembly
+extracted into the draft [proposed]. It is kept when its `groupId` is one of the
+current draft's groups. Its members are draft components, so they pass the
+inventory filter like any other. Groups nest to any depth. Whether a group is
+drawn collapsed or expanded is view state (`collapsedGroups`). Design:
+`LLD-studio-viewpoints-and-perspectives.md`, *Extract a published assembly into
+the current draft*.
 
 ---
 
