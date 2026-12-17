@@ -40,6 +40,12 @@ export type EnvironmentForm = {
   readonly observationIntervalMs: string;
   readonly observationMaxBackoffMs: string;
   readonly disabledBindings: string;
+  /** Whether the environment names a secret store (HLD-E3); off sends none. */
+  readonly secretStoreOn: boolean;
+  readonly secretStoreKind: string;
+  readonly secretStoreMode: string;
+  /** `<component id>=<secret reference>`, one per line. */
+  readonly componentSecrets: string;
 };
 
 /** A new environment's form: nothing filled in, identity off. */
@@ -49,7 +55,7 @@ export function emptyEnvironmentForm(): EnvironmentForm {
     timeoutMs: "", telemetryNamespace: "", identityOn: false, issuer: "", audiences: [], tenantClaim: "", rolesClaim: "",
     permissionsClaim: "", tokenEndpointRef: "", verificationKeysRef: "", clientCredentialsRef: "", serviceCredentials: [],
     componentConfig: "", visibilityDefault: "", visibility: "", observationIntervalMs: "", observationMaxBackoffMs: "",
-    disabledBindings: ""
+    disabledBindings: "", secretStoreOn: false, secretStoreKind: "unfurl-managed", secretStoreMode: "files", componentSecrets: ""
   };
 }
 
@@ -84,14 +90,20 @@ export function formFromEnvironment(environment: StudioDeploymentEnvironment): E
     visibility: documentation?.visibility ?? "",
     observationIntervalMs: documentation?.observationIntervalMs === undefined ? "" : String(documentation.observationIntervalMs),
     observationMaxBackoffMs: documentation?.observationMaxBackoffMs === undefined ? "" : String(documentation.observationMaxBackoffMs),
-    disabledBindings: bindings.disabledBindings.join("\n")
+    disabledBindings: bindings.disabledBindings.join("\n"),
+    secretStoreOn: environment.secretStore !== undefined,
+    secretStoreKind: environment.secretStore?.kind ?? "unfurl-managed",
+    secretStoreMode: environment.secretStore?.mode ?? "files",
+    componentSecrets: Object.entries(environment.secretStore?.componentSecrets ?? {})
+      .flatMap(([component, references]) => references.map(reference => `${component}=${reference}`)).join("\n")
   };
 }
 
 /**
  * Adapter: the form as Fabric's save request. Text is sent trimmed and blank text is left out; numbers come from number
  * inputs. Identity is sent only when it is switched on, and documentation only when one of its settings is given, so an
- * environment without them has none (root CLAUDE.md rule 6: identity is never half-configured).
+ * environment without them has none (root CLAUDE.md rule 6: identity is never half-configured). The secret store is sent
+ * only when it is switched on; Fabric checks its kind, mode and references and names each problem by path.
  */
 export function requestFromForm(form: EnvironmentForm, expectedRevision: number): SaveDeploymentEnvironmentRequest {
   const documentation = {
@@ -131,8 +143,31 @@ export function requestFromForm(form: EnvironmentForm, expectedRevision: number)
       componentConfig: lines(form.componentConfig),
       ...(Object.keys(documentation).length === 0 ? {} : { documentation }),
       disabledBindings: lines(form.disabledBindings)
-    }
+    },
+    ...(form.secretStoreOn ? {
+      secretStore: {
+        kind: form.secretStoreKind.trim(),
+        mode: form.secretStoreMode.trim(),
+        settings: {},
+        componentSecrets: componentSecretLists(form.componentSecrets)
+      }
+    } : {})
   };
+}
+
+/**
+ * Parser: `<component id>=<secret reference>` lines grouped by component, in line order. A reference never contains "=",
+ * so the last "=" divides; a line without one is sent as a component with an empty reference for Fabric to name.
+ */
+function componentSecretLists(value: string): Record<string, readonly string[]> {
+  const lists: Record<string, string[]> = {};
+  for (const line of lines(value)) {
+    const at = line.lastIndexOf("=");
+    const component = (at < 0 ? line : line.slice(0, at)).trim();
+    const reference = at < 0 ? "" : line.slice(at + 1).trim();
+    (lists[component] ??= []).push(reference);
+  }
+  return lists;
 }
 
 /** What a save or delete came to, as the editor shows it. */

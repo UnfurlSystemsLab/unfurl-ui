@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { studioApiExampleSession, DEFAULT_STUDIO_REQUEST_TIMEOUT_MS, StudioApiError, createHttpStudioFabricClient, createMockStudioApiFetch, type FetchLike } from "./index.js";
+import { studioApiExampleSession, DEFAULT_STUDIO_REQUEST_TIMEOUT_MS, StudioApiError, createHttpStudioFabricClient, createMockStudioApiFetch, isDeploymentSecretKey, type FetchLike } from "./index.js";
 
 describe("HTTP Studio Fabric client", () => {
   /** Upload keeps binary bytes in the authenticated body and returns an immutable reference for environment binding. */
@@ -44,6 +44,14 @@ describe("HTTP Studio Fabric client", () => {
     assert.ok(calls.every(call => call.tenant === "a" && !call.url.includes("synthetic-private-value")));
     assert.deepEqual(calls[1]!.body, { expectedRevision: "", value: "synthetic-private-value" });
     assert.equal(calls[2]!.url, "http://fabric.test/studio/tenants/a/deployment-environments/local/secrets/CREDENTIAL_KEY?expectedRevision=opaque-revision");
+    // A secret:// reference contains "/": it travels in the PUT body and the DELETE query, never the path.
+    await client.saveDeploymentSecret!({ ...scope, name: "secret://a/providers/gemini", expectedRevision: "r1", value: "synthetic-private-value" });
+    await client.removeDeploymentSecret!({ ...scope, name: "secret://a/providers/gemini", expectedRevision: "r2" });
+    assert.equal(calls[3]!.url, "http://fabric.test/studio/tenants/a/deployment-environments/local/secrets");
+    assert.deepEqual(calls[3]!.body, { reference: "secret://a/providers/gemini", expectedRevision: "r1", value: "synthetic-private-value" });
+    assert.equal(calls[4]!.url, "http://fabric.test/studio/tenants/a/deployment-environments/local/secrets?reference=secret%3A%2F%2Fa%2Fproviders%2Fgemini&expectedRevision=r2");
+    assert.ok(isDeploymentSecretKey("secret://a/providers/gemini") && isDeploymentSecretKey("CREDENTIAL_KEY"));
+    assert.ok(!isDeploymentSecretKey("secret://a") && !isDeploymentSecretKey("secret://a/../x") && !isDeploymentSecretKey("plain value"));
     const fixture = createHttpStudioFabricClient({ baseUrl: "http://fixture.test", fetch: createMockStudioApiFetch() });
     await assert.rejects(fixture.getDeploymentSecrets!(scope), (failure: unknown) => {
       assert.ok(failure instanceof StudioApiError); assert.match(JSON.stringify(failure.body), /fixture mode/); return true;

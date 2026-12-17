@@ -3,7 +3,7 @@ import { signingHandoffFromCompile } from "../signingHandoff.js";
 import { overlayTitle } from "./viewState.js";
 import type { Fact, ViewModel } from "./projectors.js";
 import type { Availability } from "./views.js";
-import type { EmitPlanResponse, OverlayAnnotationsResponse } from "@unfurl/fabric-validation-client";
+import type { EmitPlanResponse, EmitPlanSecretRequest, OverlayAnnotationsResponse } from "@unfurl/fabric-validation-client";
 import { runtimeBindingsByNode } from "./projectors.js";
 import { currentEmitPlan, currentOverlay, isCurrent, staleMessage, type WorkbenchData } from "./workbenchData.js";
 
@@ -150,7 +150,7 @@ export function emitPlanStatus(data: WorkbenchData): { readonly plan: EmitPlanRe
 }
 
 /**
- * Security & Trust's secret requests from the current emit plan (P2d): each by name, bound component and store hint,
+ * Security & Trust's secret requests from the current emit plan (P2d): each by reference, bound component and delivery,
  * never a value; or why they are not known.
  */
 function secretRequestFacts(data: WorkbenchData): readonly Fact[] {
@@ -160,10 +160,21 @@ function secretRequestFacts(data: WorkbenchData): readonly Fact[] {
     return [{ label: "Secret requests", value: `none: ${status.plan.environment} needs no secret`, source: "emit-plan requiredSecrets" }];
   }
   return status.plan.requiredSecrets.map(secret => ({
-    label: `Secret ${secret.name}`,
-    value: `bound to ${secret.boundComponentId}, store hint ${secret.targetStoreHint}`,
+    label: `Secret ${secret.reference}`,
+    value: secretDelivery(secret),
     source: "emit-plan requiredSecrets[]"
   }));
+}
+
+/**
+ * Projector: how a secret request reaches its component (HLD-E3 §6.1), a launcher variable or a read-only file in the
+ * component's secret mount. Names and paths only, never a value; shared by the Emit Plan card, the secrets card and
+ * Security & Trust.
+ */
+export function secretDelivery(request: EmitPlanSecretRequest): string {
+  return request.form === "FILE"
+    ? `File ${request.targetPath ?? "in the secret mount"} for ${request.boundComponentId}`
+    : `Launcher variable for ${request.boundComponentId}`;
 }
 
 /**

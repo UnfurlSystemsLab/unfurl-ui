@@ -887,7 +887,9 @@ describe("emit plan and environments (P2d)", () => {
     environment: "local", environmentRevision: 2, environmentSha256: "a".repeat(64), provenance: { sourceRevision: 4, contractHash: "b".repeat(64), compiledAt: "2026-11-26T00:00:00Z" },
     available: true, targetKind: "local-compose",
     artifacts: [{ path: "compose.yaml", kind: "COMPOSE", sha256: "c".repeat(64) }],
-    requiredSecrets: [{ name: "UNFURL_FOUNDRY_CREDENTIAL_KEY", boundComponentId: "foundry", targetStoreHint: "local-compose-env" }],
+    requiredSecrets: [{ reference: "UNFURL_FOUNDRY_CREDENTIAL_KEY", form: "ENV", boundComponentId: "foundry" },
+      { reference: "secret://tenant-a/providers/gemini", form: "FILE", boundComponentId: "foundry", mountPath: "/opt/unfurl/foundry/secrets",
+        targetPath: "/opt/unfurl/foundry/secrets/tenant-a/providers/gemini" }],
     runtimeBindings: [
       { bindingId: "urn:b:root", contractId: "urn:c:root", enabled: true, auditEnabled: true, secretRefNames: [], configRefNames: [] },
       { bindingId: "urn:b:flow", contractId: "urn:c:flow", capability: "workflow.execute", providerComponent: "urn:unfurl:flow:runtime",
@@ -938,7 +940,9 @@ describe("emit plan and environments (P2d)", () => {
       "runtime timeouts alone make Performance available, with Fabric's answer still loading as a note");
     assert.ok(compliance.available && compliance.annotations.some(a => a.elementId === "flow" && a.label === "audit disabled" && a.severity === "WARNING"));
     assert.ok(security.available && security.section.facts.some(f => f.label === "Secret UNFURL_FOUNDRY_CREDENTIAL_KEY"
-      && f.value === "bound to foundry, store hint local-compose-env"));
+      && f.value === "Launcher variable for foundry"));
+    assert.ok(security.section.facts.some(f => f.label === "Secret secret://tenant-a/providers/gemini"
+      && f.value === "File /opt/unfurl/foundry/secrets/tenant-a/providers/gemini for foundry"));
     const none = evaluateOverlays(["PERFORMANCE"], model, data({ session: compiled() }))[0]!;
     assert.equal(!none.available && none.reasonCode, "OVERLAY_LOADING", "with no environment chosen, nothing is added");
     const status = emitPlanStatus(data());
@@ -950,7 +954,8 @@ describe("emit plan and environments (P2d)", () => {
     assert.match(html, /compose.yaml/);
     assert.match(html, /preview hash cccccccccccc/);
     assert.match(html, /UNFURL_FOUNDRY_CREDENTIAL_KEY/);
-    assert.match(html, /bound to foundry, store hint local-compose-env/);
+    assert.match(html, /Launcher variable for foundry/);
+    assert.match(html, /File \/opt\/unfurl\/foundry\/secrets\/tenant-a\/providers\/gemini for foundry/);
     const refused = pinEmitPlan(compiled(), POLICY, "local", { ...PLAN, available: false, artifacts: [], requiredSecrets: [], runtimeBindings: [],
       absentReason: { code: "SERVICE_BASE_URL_MISSING", message: "urn:unfurl:foundry is served over HTTP but has no base URL" } });
     const unavailable = renderToString(<EmitPlanSection data={withPlan({ emitPlan: refused.status === "PINNED" ? refused.pinned : undefined })} />);
@@ -970,6 +975,28 @@ describe("emit plan and environments (P2d)", () => {
     assert.deepEqual(withIdentity.bindings.identity?.audiences, { "urn:unfurl:foundry": "foundry" });
     assert.equal(requestFromForm({ ...form, issuer: "https://idp.example" }, 2).bindings.identity, undefined, "identity off sends none");
     assert.equal(requestFromForm(emptyEnvironmentForm(), 0).target.kind, undefined, "Studio sends what was typed and checks nothing");
+  });
+
+  it("sends the secret store only when it is on, with component lists grouped by component (HLD-E3 §10.1)", () => {
+    const form = formFromEnvironment(LOCAL);
+    assert.equal(form.secretStoreOn, false);
+    assert.equal(requestFromForm(form, 2).secretStore, undefined, "an environment without a store sends none");
+    const request = requestFromForm({ ...form, secretStoreOn: true, componentSecrets:
+      " com.unfurl:unfurl-foundry = secret://tenant-a/providers/gemini \n\ncom.unfurl:unfurl-foundry=secret://tenant-a/providers/openai\nno-reference" }, 2);
+    assert.deepEqual(request.secretStore, { kind: "unfurl-managed", mode: "files", settings: {}, componentSecrets: {
+      "com.unfurl:unfurl-foundry": ["secret://tenant-a/providers/gemini", "secret://tenant-a/providers/openai"], "no-reference": [""] } });
+    const stored = { ...LOCAL, secretStore: { kind: "unfurl-managed", mode: "files", settings: {},
+      componentSecrets: { "com.unfurl:unfurl-foundry": ["secret://tenant-a/providers/gemini"] } } };
+    const reopened = formFromEnvironment(stored);
+    assert.equal(reopened.componentSecrets, "com.unfurl:unfurl-foundry=secret://tenant-a/providers/gemini");
+    assert.deepEqual(requestFromForm(reopened, 3).secretStore, stored.secretStore, "the form round-trips the stored store");
+    const html = renderToString(<EnvironmentFormFields form={reopened} creating={false} onChange={() => undefined} onSave={() => undefined}
+      onCancel={() => undefined} saving={false} problems={[{ path: "secretStore.kind", message: "SECRET_STORE_UNSUPPORTED: designed" },
+        { path: "secretStore.componentSecrets.com.unfurl:unfurl-foundry", message: "a reference names this tenant" }]} />);
+    assert.match(html, /Secret store/);
+    assert.match(html, /secretStore.kind: SECRET_STORE_UNSUPPORTED: designed/);
+    assert.match(html, /secretStore.componentSecrets.com.unfurl:unfurl-foundry: a reference names this tenant/);
+    assert.equal((html.match(/SECRET_STORE_UNSUPPORTED/g) ?? []).length, 1, "a placed problem is not listed again under the form");
   });
 
   it("reads Fabric's refusals: problems by field path, a revision conflict, or a failure", () => {
